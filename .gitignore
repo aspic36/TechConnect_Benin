@@ -25,3 +25,4 @@ IDENTIFIANTS.md
 Thumbs.db
 # Artefacts éditeurs/temp
 .aider.chat.history.md
+staticfiles/
