@@ -25,7 +25,12 @@ from apps.accounts.models import Abonnement, User
 from apps.demandes.models import Categorie, Demande
 from apps.messagerie.models import Message
 from apps.propositions.models import (
-    Commission, Evaluation, Litige, Mission, Paiement, Proposition,
+    Commission,
+    Evaluation,
+    Litige,
+    Mission,
+    Paiement,
+    Proposition,
 )
 
 # Mot de passe unique pour tous les comptes de demonstration
@@ -132,7 +137,7 @@ class Command(BaseCommand):
                         'mes tarifs et un formulaire de réservation en ligne. Style moderne et coloré.',
             budget_min=80000, budget_max=150000, lieu='Cotonou', statut=Demande.Statut.EN_COURS,
         )
-        d2 = Demande.objects.create(
+        Demande.objects.create(
             client=amina, categorie=securite,
             titre='Audit de sécurité du réseau de notre cabinet médical',
             description='Nous souhaitons un audit complet de notre réseau local, la sécurisation du Wi-Fi '
@@ -191,27 +196,27 @@ class Command(BaseCommand):
         self.stdout.write('Demandes de démo créées.')
 
         # --- 6. Propositions soumises par les prestataires ---
-        p1a = Proposition.objects.create(
+        Proposition.objects.create(
             demande=d1, prestataire=yves, prix=135000, delais_jours=15,
             message='Je peux livrer un site vitrine moderne avec réservation en ligne dans les 2 semaines.',
         )
-        p1b = Proposition.objects.create(
+        Proposition.objects.create(
             demande=d1, prestataire=farida, prix=120000, delais_jours=20,
             message='Design élégant et coloré, intégration d\'un formulaire de réservation, hébergement inclus.',
         )
-        p3a = Proposition.objects.create(
+        Proposition.objects.create(
             demande=d3, prestataire=yves, prix=550000, delais_jours=45,
             message='Refonte complète avec paiement MTN MoMo intégré (API). Expérience en e-commerce.',
         )
-        p3b = Proposition.objects.create(
+        Proposition.objects.create(
             demande=d3, prestataire=nassirou, prix=420000, delais_jours=60,
             message='Je propose une solution e-commerce avec paiement par carte et Mobile Money.',
         )
-        p4a = Proposition.objects.create(
+        Proposition.objects.create(
             demande=d4, prestataire=farida, prix=90000, delais_jours=10,
             message='Intervention sur place à Porto-Novo, diagnostic et nettoyage complet des 20 postes.',
         )
-        p5a = Proposition.objects.create(
+        Proposition.objects.create(
             demande=d5, prestataire=yves, prix=80000, delais_jours=7,
             message='Je peux réaliser le modèle de facturation et l\'automatisation sous Excel (Power Query).',
         )

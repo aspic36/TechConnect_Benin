@@ -21,7 +21,6 @@ import hmac
 import time
 
 import requests
-
 from django.conf import settings
 
 from .base import PaiementProvider, ResultatCollecte, ResultatReversement

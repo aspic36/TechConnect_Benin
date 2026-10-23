@@ -39,7 +39,10 @@
             <div style="display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; margin-top: 0.8rem;">
                 <a class="btn btn-outline btn-sm" href="{% url 'messagerie:fil' m.pk %}">💬 Voir la messagerie</a>
                 {% if l.statut != 'mediation' %}
-                    <a class="btn btn-accent btn-sm" href="{% url 'admin_panel:mediation' l.pk %}">🤝 Engager la médiation</a>
+                    <form method="post" action="{% url 'admin_panel:mediation' l.pk %}" style="display: inline;">
+                        {% csrf_token %}
+                        <button class="btn btn-accent btn-sm" type="submit">🤝 Engager la médiation</button>
+                    </form>
                 {% else %}
                     <span class="badge acceptee">Médiation en cours — inviter les parties à échanger</span>
                 {% endif %}
@@ -62,6 +65,17 @@
                     {% if l.decision %} — {{ l.decision }}{% endif %}
                     <span class="card-meta"> · décision du {{ l.date_decision|date:'d/m/Y H:i' }}</span>
                 </p>
+                {% with reglement=l.reglement_details %}
+                    {% if reglement.montant_paye %}
+                        <p class="card-meta">
+                            💰 Encaissé : {{ reglement.montant_paye }} FCFA
+                            {% if reglement.rembourse_client %} · remboursé client : {{ reglement.rembourse_client }} FCFA{% endif %}
+                            {% if reglement.reverse_prestataire %} · reversé prestataire : {{ reglement.reverse_prestataire }} FCFA{% endif %}
+                            {% if reglement.statut == 'fonds_deja_reverses' %} · fonds déjà reversés (manuel){% endif %}
+                            {% if reglement.statut == 'aucun_fonds' %} · aucun fonds encaissé{% endif %}
+                        </p>
+                    {% endif %}
+                {% endwith %}
             {% endif %}
         </div>
         {% endwith %}

@@ -38,7 +38,10 @@
                 <p class="card-meta">Inscrit le {{ p.date_joined|date:'d/m/Y' }}</p>
                 {% if not p.is_verified %}
                     <div class="actions">
-                        <a class="btn btn-success btn-sm" href="{% url 'admin_panel:verifier' p.pk %}">✓ Vérifier</a>
+                        <form method="post" action="{% url 'admin_panel:verifier' p.pk %}" style="display: inline;">
+                            {% csrf_token %}
+                            <button class="btn btn-success btn-sm" type="submit">✓ Vérifier</button>
+                        </form>
                     </div>
                 {% endif %}
             </div>

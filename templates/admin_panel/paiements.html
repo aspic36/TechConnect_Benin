@@ -30,7 +30,10 @@
                     </p>
                 </div>
                 {% if p.statut == 'en_attente' %}
-                    <a class="btn btn-success btn-sm" href="{% url 'admin_panel:confirmer_paiement' p.pk %}">✓ Confirmer le paiement</a>
+                    <form method="post" action="{% url 'admin_panel:confirmer_paiement' p.pk %}" style="display: inline;">
+                        {% csrf_token %}
+                        <button class="btn btn-success btn-sm" type="submit">✓ Confirmer le paiement</button>
+                    </form>
                 {% endif %}
             </div>
         </div>

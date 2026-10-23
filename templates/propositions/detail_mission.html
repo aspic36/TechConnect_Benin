@@ -59,7 +59,10 @@
             {% if not mission_payee %}
                 <div class="actions">
                     <a class="btn btn-accent btn-sm" href="{% url 'propositions:paiement' mission.pk %}">💳 Payer (reste {{ reste_a_payer }} FCFA)</a>
-                    <a class="btn btn-outline btn-sm" href="{% url 'propositions:verifier_paiement' mission.pk %}">↻ Vérifier le paiement</a>
+                    <form method="post" action="{% url 'propositions:verifier_paiement' mission.pk %}" style="display: inline;">
+                        {% csrf_token %}
+                        <button class="btn btn-outline btn-sm" type="submit">↻ Vérifier le paiement</button>
+                    </form>
                 </div>
             {% else %}
                 <span class="tag emerald">✓ Mission réglée</span>
@@ -68,7 +71,8 @@
     </div>
     <p class="card-meta" style="margin-top: 0.3rem;">
         Le prix est payé à l'avance et bloqué en sécurité (escrow). Le solde
-        (95% du prix) sera reversé au prestataire à la clôture.
+        ({{ part_prestataire_pourcent }} % du prix) sera reversé au prestataire à la
+        clôture, après validation du client.
     </p>
     {% for paiement in mission.paiements.all %}
         <div style="display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0; border-bottom: 1px solid var(--border);">
@@ -114,14 +118,27 @@
             ✅ {{ mission.litige.get_en_faveur_display|default:'Litige clôturé' }}
             {% if mission.litige.decision %} — {{ mission.litige.decision }}{% endif %}
         </p>
+        {% with reglement=mission.litige.reglement_details %}
+            {% if reglement.montant_paye %}
+                <p class="card-meta">
+                    💰 Fonds encaissés : {{ reglement.montant_paye }} FCFA
+                    {% if reglement.rembourse_client %} · remboursés au client : {{ reglement.rembourse_client }} FCFA{% endif %}
+                    {% if reglement.reverse_prestataire %} · reversés au prestataire : {{ reglement.reverse_prestataire }} FCFA{% endif %}
+                    {% if reglement.statut == 'fonds_deja_reverses' %} · déjà reversés avant le litige (traitement manuel){% endif %}
+                </p>
+            {% endif %}
+        {% endwith %}
     {% endif %}
 </div>
 {% endif %}
 
 <div class="actions" style="margin-top: 1.2rem;">
     <a class="btn btn-lg" href="{% url 'messagerie:fil' mission.pk %}">💬 Ouvrir la messagerie</a>
-    {% if mission.statut == 'en_cours' and mission_payee %}
-        <a class="btn btn-success" href="{% url 'propositions:clore' mission.pk %}">✓ Clôturer la mission</a>
+    {% if mission.statut == 'en_cours' and mission_payee and mission.client == user %}
+        <form method="post" action="{% url 'propositions:clore' mission.pk %}" style="display: inline;">
+            {% csrf_token %}
+            <button class="btn btn-success" type="submit">✓ Clôturer la mission</button>
+        </form>
     {% elif mission.statut == 'en_cours' and not mission_payee and mission.client == user %}
         <span class="card-meta">🔒 Clôture possible une fois le paiement confirmé
             (reste {{ reste_a_payer }} FCFA)</span>

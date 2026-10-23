@@ -6,14 +6,15 @@ soumission d'une offre par un prestataire, acceptation/refus par le client,
 lancement et clôture de mission, évaluation (note 1-5) et paiement accord direct.
 """
 
-from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from apps.accounts.emails import envoyer_email
 from apps.accounts.models import Notification
@@ -23,7 +24,7 @@ from apps.paiements import services
 from apps.paiements.providers.fedapay import ErreurFedaPay, PaiementNonAutorise
 
 from .forms import EvaluationForm, PropositionForm, SignalerLitigeForm
-from .models import Commission, Evaluation, Litige, Mission, Paiement, Proposition
+from .models import Mission, Paiement, Proposition
 
 
 @login_required
@@ -82,35 +83,49 @@ def propositions_demande(request, pk):
 
 
 @login_required
+@require_POST
 def accepter_proposition(request, pk):
     """
     Accepte une proposition : crée la mission et refuse automatiquement les autres.
 
     Seul le client de la demande peut agir, et une seule fois (une mission existe déjà).
     """
-    proposition = get_object_or_404(Proposition, pk=pk)
-    demande = proposition.demande
-    has_mission = hasattr(demande, 'mission')
-    # Vérifie le droit du client et qu'aucune mission n'a déjà été créée.
-    if demande.client != request.user or has_mission:
-        messages.error(request, 'Action impossible.')
-        return redirect('propositions:propositions_demande', pk=demande.pk)
-    # La proposition choisie passe en "acceptée", les autres en "refusée".
-    proposition.statut = Proposition.Statut.ACCEPTEE
-    proposition.save()
-    Proposition.objects.filter(demande=demande).exclude(pk=proposition.pk).update(
-        statut=Proposition.Statut.REFUSEE
-    )
-    # Création de la mission liée à la demande et à la proposition acceptée.
-    mission = Mission.objects.create(
-        demande=demande,
-        proposition=proposition,
-        client=demande.client,
-        prestataire=proposition.prestataire,
-    )
-    # La demande passe en statut "mission active".
-    demande.statut = Demande.Statut.MISSION_ACTIVE
-    demande.save()
+    with transaction.atomic():
+        proposition = get_object_or_404(Proposition, pk=pk)
+        # Verrouille la demande pour éviter deux acceptations concurrentes.
+        demande = get_object_or_404(
+            Demande.objects.select_for_update(), pk=proposition.demande_id)
+        proposition.refresh_from_db()
+        # Vérifie le droit du client et qu'aucune mission n'a déjà été créée.
+        if demande.client != request.user:
+            messages.error(request, 'Action impossible.')
+            return redirect('propositions:propositions_demande', pk=demande.pk)
+        if demande.statut != Demande.Statut.EN_COURS:
+            messages.warning(request, 'Cette demande ne peut plus être attribuée.')
+            return redirect('demandes:mes_demandes')
+        if Mission.objects.filter(demande=demande).exists():
+            messages.info(request, 'Une mission a déjà été créée pour cette demande.')
+            return redirect('propositions:propositions_demande', pk=demande.pk)
+        if proposition.statut != Proposition.Statut.ENVOYEE:
+            messages.info(request, 'Cette proposition a déjà été traitée.')
+            return redirect('propositions:propositions_demande', pk=demande.pk)
+        # La proposition choisie passe en "acceptée", les autres en "refusée".
+        proposition.statut = Proposition.Statut.ACCEPTEE
+        proposition.save(update_fields=['statut'])
+        Proposition.objects.filter(demande=demande).exclude(pk=proposition.pk).update(
+            statut=Proposition.Statut.REFUSEE
+        )
+        # Création de la mission liée à la demande et à la proposition acceptée.
+        mission = Mission.objects.create(
+            demande=demande,
+            proposition=proposition,
+            client=demande.client,
+            prestataire=proposition.prestataire,
+            date_debut=timezone.now(),
+        )
+        # La demande passe en statut "mission active".
+        demande.statut = Demande.Statut.MISSION_ACTIVE
+        demande.save(update_fields=['statut'])
     creer_notification(
         [proposition.prestataire],
         f'Ta proposition pour « {demande.titre} » a été acceptée ! Mission lancée.',
@@ -122,6 +137,7 @@ def accepter_proposition(request, pk):
 
 
 @login_required
+@require_POST
 def refuser_proposition(request, pk):
     """Refuse une proposition sans lancer de mission (action du client)."""
     proposition = get_object_or_404(Proposition, pk=pk)
@@ -129,9 +145,12 @@ def refuser_proposition(request, pk):
     if proposition.demande.client != request.user:
         messages.error(request, 'Action impossible.')
         return redirect('demandes:mes_demandes')
-    proposition.statut = Proposition.Statut.REFUSEE
-    proposition.save()
-    messages.success(request, 'Proposition refusée.')
+    if proposition.statut != Proposition.Statut.ENVOYEE:
+        messages.info(request, 'Cette proposition a déjà été traitée.')
+    else:
+        proposition.statut = Proposition.Statut.REFUSEE
+        proposition.save(update_fields=['statut'])
+        messages.success(request, 'Proposition refusée.')
     return redirect('propositions:propositions_demande', pk=proposition.demande.pk)
 
 
@@ -159,20 +178,29 @@ def detail_mission(request, pk):
         'participants': (mission.client, mission.prestataire),
         'reste_a_payer': services.prix_a_payer(mission),
         'mission_payee': services.mission_payee(mission),
+        'commission_pourcent': settings.COMMISSION_POURCENT,
+        'part_prestataire_pourcent': 100 - settings.COMMISSION_POURCENT,
     })
 
 
 @login_required
+@require_POST
 def clore_mission(request, pk):
-    """Clôture une mission : blocage tant que le paiement n'est pas confirmé,
-    reversement du solde au prestataire et règlement auto de la commission."""
+    """Clôture une mission : réservé au client, après paiement intégral.
+
+    Le client valide la livraison ; le prestataire ne peut pas déclencher seul
+    le reversement. La clôture bloque tant que le prix n'est pas confirmé,
+    puis reverse le solde au prestataire et règle la commission.
+    """
     mission = get_object_or_404(Mission, pk=pk)
-    # Seules les deux parties de la mission peuvent la clôturer.
-    if request.user not in (mission.client, mission.prestataire):
-        messages.error(request, 'Action impossible.')
-        return redirect('propositions:liste_missions')
+    if request.user != mission.client:
+        messages.error(request, 'Seul le client peut clôturer la mission.')
+        return redirect('propositions:detail_mission', pk=mission.pk)
+    if mission.statut != Mission.Statut.EN_COURS:
+        messages.info(request, 'Cette mission ne peut plus être clôturée.')
+        return redirect('propositions:detail_mission', pk=mission.pk)
     # Escrow : la clôture exige que le prix soit intégralement réglé.
-    if mission.statut == Mission.Statut.EN_COURS and not services.mission_payee(mission):
+    if not services.mission_payee(mission):
         reste = services.prix_a_payer(mission)
         messages.error(
             request,
@@ -180,11 +208,20 @@ def clore_mission(request, pk):
             f'(reste {reste} FCFA). Le client doit régler avant la clôture.',
         )
         return redirect('propositions:detail_mission', pk=mission.pk)
-    mission.statut = Mission.Statut.TERMINEE
-    mission.save()
-    # La demande associée est clôturée en même temps que la mission.
-    mission.demande.statut = Demande.Statut.CLOTUREE
-    mission.demande.save()
+
+    with transaction.atomic():
+        mission = get_object_or_404(
+            Mission.objects.select_for_update(), pk=mission.pk)
+        if mission.statut != Mission.Statut.EN_COURS:
+            messages.info(request, 'Cette mission ne peut plus être clôturée.')
+            return redirect('propositions:detail_mission', pk=mission.pk)
+        mission.statut = Mission.Statut.TERMINEE
+        mission.date_fin = timezone.now()
+        mission.save(update_fields=['statut', 'date_fin'])
+        # La demande associée est clôturée en même temps que la mission.
+        mission.demande.statut = Demande.Statut.CLOTUREE
+        mission.demande.save(update_fields=['statut'])
+
     # La clôture déclenche le reversement du solde au prestataire : la
     # commission (COMMISSION_POURCENT %) est réglée automatiquement sur ce
     # reversement. Idempotent : la commission n'est créée qu'une seule fois.
@@ -347,6 +384,7 @@ def initier_paiement(request, pk):
 
 
 @login_required
+@require_POST
 def verifier_paiement(request, pk):
     """Interroge FedaPay et confirme les paiements passés en ``approved``."""
     mission = get_object_or_404(Mission, pk=pk)

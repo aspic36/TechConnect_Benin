@@ -15,8 +15,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
 from .emails import envoyer_email
-from .forms import (ConnexionForm, DemandeAbonnementForm, InscriptionForm,
-                    ProfilForm, ProjetForm)
+from .forms import ConnexionForm, DemandeAbonnementForm, InscriptionForm, ProfilForm, ProjetForm
 from .models import Abonnement, Notification, Projet, User
 from .notifications import notifier_staff
 from .security import enregistrer_echec, reinitialiser_echecs, tentative_autorisee

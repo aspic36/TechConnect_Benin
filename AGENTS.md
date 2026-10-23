@@ -12,7 +12,7 @@ Repo GitHub : `https://github.com/aspic36/TechConnect_Benin`
 
 | Composant | Technologie |
 |---|---|
-| Backend | Python 3.14 + Django 4.2 (templates + Jinja2) |
+| Backend | Python 3.14 + Django 5.2 LTS (templates + Jinja2) |
 | Base de données | MySQL 8.0 (conteneur Docker `techconnect_db`, port hôte **3307**) |
 | Connecteur BDD | PyMySQL (`config/__init__.py` → `install_as_MySQLdb()`) |
 | Admin BDD (UI) | Adminer (conteneur `techconnect_adminer`, port **8081**) |
@@ -47,7 +47,7 @@ TechConnect_Benin/
 Copier `.env.example` → `.env` puis remplir. Variables utilisées par `config/settings.py` :
 ```
 DB_NAME, DB_USER, DB_PASSWORD, DB_ROOT_PASSWORD, DB_HOST, DB_PORT
-DJANGO_SECRET_KEY, DJANGO_DEBUG, DJANGO_ALLOWED_HOSTS
+DJANGO_SECRET_KEY, DJANGO_DEBUG, DJANGO_ALLOWED_HOSTS, DJANGO_CSRF_TRUSTED_ORIGINS
 EMAIL_HOST, EMAIL_PORT, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, EMAIL_USE_TLS, EMAIL_FROM
 ```
 ⚠️ Emails **réels actifs** : SMTP Gmail (`sajusto060@gmail.com`, mot de passe d'application, port 587/TLS). Le backend passe en SMTP dès qu'`EMAIL_HOST` est rempli ; vide → console. Après toute modif de `.env`, redémarrer `systemctl --user restart techconnect-django` (l'auto-reload de runserver ne surveille pas `.env`).
@@ -91,13 +91,15 @@ Chaîne de production simplifiée, **100 % gratuite** :
 
 ```
 ngrok (HTTPS) → Nginx [:8083] → gunicorn [127.0.0.1:8000, 3 workers] → Django
-                     └── WhiteNoise sert /static/ + /media/ (en dev) — Nginx n'accède PAS à /home
+                     └── WhiteNoise sert /static/ ; Nginx sert /media/
 ```
 
 - **gunicorn** remplace `runserver` : lancé par le service `techconnect-django` (`config.wsgi:application`, `--workers 3`).
 - **Nginx** : reverse proxy + `client_max_body_size 6M`, config `deploy/techconnect_nginx.conf`, **port 8083** (le 80 est occupé par le serveur `driveby`, le 8080 par un autre service local).
 - Install : `bash deploy/setup_nginx.sh` (sudo, une fois) → copie la config, désactive les sites Nginx `default`/`driveby`, démarre+reload.
 - Statiques via **WhiteNoise** (`whitenoise.middleware.WhiteNoiseMiddleware` + `STORAGES` manifest/compress) → `collectstatic` déjà fait (`staticfiles/`).
+- **Médias** (`/media/`) servis par Nginx (alias défini dans `deploy/techconnect_nginx.conf`) : Django ne les sert plus quand `DEBUG=False`.
+- **Prod sûre** : `DJANGO_DEBUG=False` (défaut), `SECURE_PROXY_SSL_HEADER` + `X-Forwarded-Proto` (évite la boucle HTTPS), `DJANGO_CSRF_TRUSTED_ORIGINS` en variable d'environnement. Modèle de service : `deploy/techconnect.service`.
 - Reste pour la vraie prod : nom de domaine + Let's Encrypt (certbot) et déplacer l'app sur le serveur ; la même config Nginx sera réutilisée avec `listen 443 ssl`.
 
 ## 🧩 Règles métier
@@ -220,13 +222,22 @@ ngrok (HTTPS) → Nginx [:8083] → gunicorn [127.0.0.1:8000, 3 workers] → Dja
     - **Favoris + alertes compétences** : modèle `FavorisDemande` (unicité prestataire/demande, migration `0002`), toggle ⭐ sur carte et détail, page « Mes favoris », lien sidebar ; à la validation d'une demande, **notification + email** envoyés aux prestataires compétents (catégorie) et à ceux ayant mis la demande en favori.
     - `.env.example` : variables `EMAIL_*` ajoutées. Suite portée à **151 tests OK**.
 
+27. **Durcissement production + litiges financiers + Django 5.2 + CI (terminé)** :
+    - **Django 5.2.18 LTS** (ex-4.2.29) : `CheckConstraint(check=…)` → `condition=…`. `python3 manage.py check` OK.
+    - **Prod sûre** : `DEBUG` par défaut `False`, refus de démarrer avec la `SECRET_KEY` de dev hors DEBUG, `ALLOWED_HOSTS` nettoyé, `DJANGO_CSRF_TRUSTED_ORIGINS` en env, `SECURE_PROXY_SSL_HEADER`, HSTS + cookies sécurisés + redirection HTTPS hors DEBUG. `deploy/techconnect.service` (gunicorn 3 workers, `DJANGO_DEBUG=False`) et Nginx : `X-Forwarded-Proto` corrigé + `location /media/` (alias local). `manage.py check --deploy` sans avertissement avec l'env de prod.
+    - **Sécurité des actions** : acceptation/refus de proposition, clôture, vérification de paiement et toutes les actions staff passent en POST-only (`@require_POST`), avec transactions + `select_for_update`. Clôture réservée au client et uniquement sur mission `en_cours` payée ; `date_fin` renseignée.
+    - **Litiges financiers** : `Litige.reglement_details` (migration `0006`), `services.regler_litige()` (client → remboursement, prestataire → reversement − commission, partage → 50/50), `rembourser_client()`, `reverser_prestataire(base=…)`. Payout FedaPay automatique, repli manuel + alerte staff ; aucun double paiement si commission déjà `PAYEE`.
+    - **Mot de passe oublié** : 4 vues Django auth + 6 templates + lien sur la connexion, tests dédiés.
+    - **Qualité** : `pyproject.toml` (ruff E/F/W/I, migrations exclues), `config/settings_test.py` (locmem + MD5 + HTTPS désactivé), `.github/workflows/ci.yml` (MySQL 8, Python 3.13, ruff, tests, couverture ≥ 80 %). `requirements-dev.txt` (ruff, coverage). Suite **161 tests OK**, couverture **87 %**, `ruff check .` OK.
+    - Docs alignées sur la commission **5 %** (README + AGENTS.md) et section production ajoutée. Modifs non commitées.
+
 ## 🔲 RESTE À FAIRE (roadmap)
 
 **Logiciel (MVP)**
 - [x] ~~Backend BDD + modèles + vues~~ (fait)
 - [x] ~~README.md~~ (fait)
 - [x] ~~Données de démo~~ (`python3 manage.py seed_demo`)
-- [x] ~~Tests automatisés~~ (43 tests OK : accounts, demandes, propositions, messagerie, admin_panel)
+- [x] ~~Tests automatisés~~ (161 tests OK, couverture 87 %)
 - [x] ~~Formulaire profil~~ (édition des infos, avatar, bio)
 - [x] ~~Back-office : modération des demandes (validation `en_attente`), gestion des litiges~~
 - [x] ~~Paiements~~ (accord direct MVP : enregistrement d'un paiement par le client) — escrow / Mobile Money en Phase future
@@ -242,6 +253,7 @@ ngrok (HTTPS) → Nginx [:8083] → gunicorn [127.0.0.1:8000, 3 workers] → Dja
 - [x] ~~Renforcement n°1 : anti brute-force connexion, validation uploads (avatar)~~
 - [x] ~~Sauvegardes régulières MySQL (cron 03h30, rotation 14 jours)~~
 - [x] ~~Déploiement Linux + Nginx + HTTPS~~ (Nginx actif sur :8083, HTTPS via ngrok — reste seulement domaine + Let's Encrypt pour l'exposition nominale)
+- [x] ~~CI GitHub Actions + ruff + couverture~~ (MySQL 8, Python 3.13, seuil 80 %)
 - [ ] Phase bêta fermée avec premiers utilisateurs au Bénin
 
 **Mobile (Phase 2)**

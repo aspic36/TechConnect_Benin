@@ -30,8 +30,14 @@
                 {% if prop.message %}<p class="card-text">{{ prop.message }}</p>{% endif %}
                 {% if demande.statut == 'en_cours' and prop.statut == 'envoyee' %}
                     <div class="actions">
-                        <a class="btn btn-success btn-sm" href="{% url 'propositions:accepter' prop.pk %}">✓ Accepter (crée la mission)</a>
-                        <a class="btn btn-danger btn-sm" href="{% url 'propositions:refuser' prop.pk %}">Refuser</a>
+                        <form method="post" action="{% url 'propositions:accepter' prop.pk %}" style="display: inline;">
+                            {% csrf_token %}
+                            <button class="btn btn-success btn-sm" type="submit">✓ Accepter (crée la mission)</button>
+                        </form>
+                        <form method="post" action="{% url 'propositions:refuser' prop.pk %}" style="display: inline;">
+                            {% csrf_token %}
+                            <button class="btn btn-danger btn-sm" type="submit">Refuser</button>
+                        </form>
                     </div>
                 {% endif %}
             </div>

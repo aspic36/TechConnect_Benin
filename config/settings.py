@@ -14,6 +14,7 @@ source.
 """
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -38,24 +39,41 @@ SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-dev-change-me')
 # ---------------------------------------------------------------------------
 # Mode débogage
 # ---------------------------------------------------------------------------
-# True en développement (affiche les erreurs détaillées, sert les fichiers statiques).
-# Doit être False en production pour activer les protections HTTPS.
-DEBUG = os.getenv('DJANGO_DEBUG', 'True') == 'True'
+# Désactivé par défaut : la production ne doit jamais exposer les pages
+# d'erreur détaillées. En développement, définir DJANGO_DEBUG=True.
+DEBUG = os.getenv('DJANGO_DEBUG', 'False') == 'True'
+
+if not DEBUG and SECRET_KEY == 'django-insecure-dev-change-me':
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured(
+        'DJANGO_SECRET_KEY doit être défini lorsque DJANGO_DEBUG=False.'
+    )
 
 # ---------------------------------------------------------------------------
 # Hôtes autorisés
 # ---------------------------------------------------------------------------
 # Liste des noms de domaine / adresses IP autorisés à servir l'application.
 # Séparés par des virgules dans la variable d'environnement.
-ALLOWED_HOSTS = os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+ALLOWED_HOSTS = [
+    hote.strip()
+    for hote in os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+    if hote.strip()
+]
 
 # ---------------------------------------------------------------------------
-# Origines de confiance CSRF (POST HTTPS via ngrok)
+# Origines de confiance CSRF (POST HTTPS derrière un reverse proxy)
 # ---------------------------------------------------------------------------
+# Exemple : DJANGO_CSRF_TRUSTED_ORIGINS=https://techconnect.bj,https://www.techconnect.bj
 CSRF_TRUSTED_ORIGINS = [
-    "https://kam-nonsoluble-egoistically.ngrok-free.dev",
-    "https://kam-nonsoluble-egoistically.ngrok-free.app",
+    origine.strip()
+    for origine in os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',')
+    if origine.strip()
 ]
+
+# Derrière Nginx/ngrok, le navigateur parle HTTPS mais Django reçoit du HTTP.
+# Ce header permet à request.is_secure() et aux redirections HTTPS de rester
+# corrects sans boucle de redirection.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # ---------------------------------------------------------------------------
 # Applications installées
@@ -224,6 +242,7 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = True
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
 # ---------------------------------------------------------------------------
 # Économie de la plateforme
@@ -288,6 +307,12 @@ EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
 DEFAULT_FROM_EMAIL = os.getenv('EMAIL_FROM', 'TechConnect Bénin <no-reply@techconnect.bj>')
+
+# En tests : aucun e-mail réel et hachage rapide des mots de passe. Évite
+# d'envoyer de vrais messages via le SMTP configuré et accélère la suite.
+if 'test' in sys.argv:
+    EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 # ---------------------------------------------------------------------------
 # Type d'auto-field par défaut

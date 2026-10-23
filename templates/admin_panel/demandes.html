@@ -26,8 +26,14 @@
                     {% endif %}
                 </div>
                 <div class="actions" style="margin: 0;">
-                    <a class="btn btn-success btn-sm" href="{% url 'admin_panel:valider_demande' d.pk %}">✓ Valider</a>
-                    <a class="btn btn-danger btn-sm" href="{% url 'admin_panel:refuser_demande' d.pk %}">✕ Supprimer</a>
+                    <form method="post" action="{% url 'admin_panel:valider_demande' d.pk %}" style="display: inline;">
+                        {% csrf_token %}
+                        <button class="btn btn-success btn-sm" type="submit">✓ Valider</button>
+                    </form>
+                    <form method="post" action="{% url 'admin_panel:refuser_demande' d.pk %}" style="display: inline;">
+                        {% csrf_token %}
+                        <button class="btn btn-danger btn-sm" type="submit">✕ Supprimer</button>
+                    </form>
                 </div>
             </div>
         </div>

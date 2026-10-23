@@ -6,6 +6,10 @@ fournisseur, puis reversement du solde au prestataire à la clôture avec
 règlement automatique de la commission (``COMMISSION_POURCENT`` %).
 """
 
+import hashlib
+import json
+import re
+
 from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
@@ -13,15 +17,11 @@ from django.utils import timezone
 
 from apps.accounts.emails import envoyer_email
 from apps.accounts.notifications import creer_notification, notifier_staff
-from apps.propositions.models import Commission, Paiement
+from apps.propositions.models import Commission, Litige, Paiement
 
 from .models import EvenementWebhook
 from .providers import get_provider
 from .providers.fedapay import ErreurFedaPay, PaiementNonAutorise
-
-import hashlib
-import json
-import re
 
 
 def montant_commission(prix):
@@ -164,17 +164,27 @@ def creer_commission_si_absente(mission):
     return commission, creee
 
 
-def reverser_prestataire(mission, commission):
-    """Reversement du solde (prix − commission) au prestataire à la clôture.
+def reverser_prestataire(mission, commission, base=None, reference=None):
+    """Reversement du solde au prestataire (clôture ou résolution de litige).
 
-    En cas de succès, la commission est marquée payée automatiquement avec la
+    ``base`` est le montant encaissé sur lequel est calculé le solde
+    (prix de la mission par défaut, ou fonds réellement payés en cas de
+    litige). En cas de succès, la commission est marquée payée avec la
     référence FedaPay du reversement. Si le reversement est indisponible
-    (capabilité non activée, clés absentes…), la commission reste due
+    (capacité non activée, clés absentes…), la commission reste due
     manuellement et l'équipe est prévenue.
     """
     prestataire = mission.prestataire
-    solde = int(mission.proposition.prix - commission.montant)
+    base = mission.proposition.prix if base is None else base
+    solde = int(base - commission.montant)
+    if solde <= 0:
+        notifier_staff(
+            f'Reversement nul ou négatif pour {prestataire.username} '
+            f'(mission {mission.pk}) : aucun payout effectué.',
+            'systeme', reverse('admin_panel:commissions'))
+        return False
     telephone = normaliser_telephone(prestataire.phone)
+    reference = reference or f'M{mission.pk}'
     try:
         provider = get_provider()
         resultat = provider.initier_reversement(
@@ -183,7 +193,7 @@ def reverser_prestataire(mission, commission):
             nom=prestataire.last_name or '',
             email=prestataire.email or 'prestataire@techconnect.bj',
             telephone=telephone,
-            reference=f'M{mission.pk}',
+            reference=reference,
             mode=_mode_operateur(telephone),
         )
         provider.envoyer_reversement(resultat.payout_id, telephone=telephone or None)
@@ -205,6 +215,145 @@ def reverser_prestataire(mission, commission):
         f'« {mission.demande.titre} » (commission {commission.montant} FCFA réglée).',
         'mission', reverse('propositions:detail_mission', args=[mission.pk]))
     return True
+
+
+def rembourser_client(mission, montant, reference):
+    """Rembourse le client par un payout FedaPay (résolution de litige).
+
+    Retourne ``True`` si le remboursement automatique a été déclenché. En cas
+    d'échec (capacité payout indisponible, numéro absent…), l'équipe reçoit une
+    alerte pour effectuer le remboursement manuellement.
+    """
+    montant = int(montant)
+    if montant <= 0:
+        return True
+    client = mission.client
+    telephone = normaliser_telephone(client.phone)
+    try:
+        provider = get_provider()
+        resultat = provider.initier_reversement(
+            montant=montant,
+            prenom=client.first_name or client.username,
+            nom=client.last_name or '',
+            email=client.email or 'client@techconnect.bj',
+            telephone=telephone,
+            reference=reference,
+            mode=_mode_operateur(telephone),
+        )
+        provider.envoyer_reversement(resultat.payout_id, telephone=telephone or None)
+    except (ErreurFedaPay, PaiementNonAutorise, NotImplementedError) as exc:
+        notifier_staff(
+            f'Remboursement de {montant} FCFA impossible pour '
+            f'{client.username} (mission {mission.pk}) : {exc}. '
+            'Effectuer le remboursement manuellement.',
+            'systeme', reverse('admin_panel:litiges'))
+        return False
+
+    creer_notification(
+        [client],
+        f'Remboursement de {montant} FCFA effectué pour la mission '
+        f'« {mission.demande.titre} ».',
+        'litige', reverse('propositions:detail_mission', args=[mission.pk]))
+    return True
+
+
+def _commission_litige(mission, base):
+    """Crée ou met à jour la commission correspondant aux fonds reversés."""
+    commission, creee = Commission.objects.get_or_create(
+        mission=mission,
+        defaults={
+            'montant': montant_commission(base),
+            'date_limite': timezone.now()
+            + timezone.timedelta(days=settings.COMMISSION_DELAI_JOURS),
+        })
+    if not creee and commission.statut == Commission.Statut.EN_ATTENTE:
+        commission.montant = montant_commission(base)
+        commission.save(update_fields=['montant'])
+    return commission
+
+
+def regler_litige(litige):
+    """Applique la décision financière d'un litige et enregistre le détail.
+
+    - en faveur du client : remboursement des fonds encaissés ;
+    - en faveur du prestataire : reversement du solde (moins la commission) ;
+    - partage : remboursement de la moitié au client et reversement de l'autre
+      moitié au prestataire (commission sur la part du prestataire).
+
+    Si les fonds ont déjà été reversés (mission clôturée avant le litige),
+    aucun second paiement n'est déclenché : l'équipe traite le dossier
+    manuellement. Les reversements FedaPay indisponibles sont signalés au
+    staff, sans bloquer la clôture du litige.
+    """
+    mission = litige.mission
+    montant_paye = int(sum(
+        mission.paiements.filter(statut=Paiement.Statut.PAYE)
+        .values_list('montant', flat=True)
+    ))
+    details = {
+        'montant_paye': montant_paye,
+        'rembourse_client': 0,
+        'reverse_prestataire': 0,
+        'commission': 0,
+        'remboursement_auto': None,
+        'reversement_auto': None,
+    }
+
+    deja_reverse = Commission.objects.filter(
+        mission=mission, statut=Commission.Statut.PAYEE).exists()
+    if deja_reverse:
+        details['statut'] = 'fonds_deja_reverses'
+        notifier_staff(
+            f'Litige {litige.pk} : les fonds de la mission {mission.pk} ont déjà '
+            'été reversés. Aucun paiement automatique effectué ; appliquer la '
+            'décision manuellement.',
+            'litige', reverse('admin_panel:litiges'))
+        litige.reglement_details = details
+        litige.save(update_fields=['reglement_details'])
+        return details
+
+    if montant_paye <= 0:
+        details['statut'] = 'aucun_fonds'
+        litige.reglement_details = details
+        litige.save(update_fields=['reglement_details'])
+        return details
+
+    if litige.en_faveur == Litige.EnFaveur.CLIENT:
+        details['remboursement_auto'] = rembourser_client(
+            mission, montant_paye, f'L{litige.pk}-CLIENT')
+        if details['remboursement_auto']:
+            details['rembourse_client'] = montant_paye
+        details['statut'] = 'rembourse_client'
+
+    elif litige.en_faveur == Litige.EnFaveur.PRESTATAIRE:
+        commission = _commission_litige(mission, montant_paye)
+        details['commission'] = int(commission.montant)
+        details['reversement_auto'] = reverser_prestataire(
+            mission, commission, base=montant_paye,
+            reference=f'L{litige.pk}-PRESTATAIRE')
+        if details['reversement_auto']:
+            details['reverse_prestataire'] = montant_paye - int(commission.montant)
+        details['statut'] = 'reverse_prestataire'
+
+    else:
+        part_client = montant_paye // 2
+        part_prestataire = montant_paye - part_client
+        commission = _commission_litige(mission, part_prestataire)
+        details['commission'] = int(commission.montant)
+        details['remboursement_auto'] = rembourser_client(
+            mission, part_client, f'L{litige.pk}-PART-CLIENT')
+        details['reversement_auto'] = reverser_prestataire(
+            mission, commission, base=part_prestataire,
+            reference=f'L{litige.pk}-PART-PRESTATAIRE')
+        if details['remboursement_auto']:
+            details['rembourse_client'] = part_client
+        if details['reversement_auto']:
+            details['reverse_prestataire'] = part_prestataire - int(commission.montant)
+        details['statut'] = 'partage'
+
+    litige.reglement_details = details
+    litige.save(update_fields=['reglement_details'])
+    return details
 
 
 # ---------------------------------------------------------------------------

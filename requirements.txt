@@ -1,7 +1,9 @@
 # Dépendances Python du projet TechConnect Bénin.
 # Installer avec : pip install -r requirements.txt
-Django==4.2.29
+Django==5.2.18
 PyMySQL
 python-dotenv
 Pillow
 requests  # client API FedaPay (collecte & reversement Mobile Money)
+gunicorn  # serveur WSGI de production
+whitenoise  # service des fichiers statiques par gunicorn

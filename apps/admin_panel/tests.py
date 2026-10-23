@@ -40,7 +40,7 @@ class AdminPanelTests(TestCase):
         non_verifie = User.objects.create_user(
             username='presta3', password='Passw0rd!', role=User.Role.PRESTATAIRE)
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:verifier', args=[non_verifie.pk]))
+        self.client.post(reverse('admin_panel:verifier', args=[non_verifie.pk]))
         non_verifie.refresh_from_db()
         self.assertTrue(non_verifie.is_verified)
 
@@ -77,13 +77,13 @@ class ModerationTests(TestCase):
 
     def test_valider_demande(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:valider_demande', args=[self.demande.pk]))
+        self.client.post(reverse('admin_panel:valider_demande', args=[self.demande.pk]))
         self.demande.refresh_from_db()
         self.assertEqual(self.demande.statut, Demande.Statut.EN_COURS)
 
     def test_supprimer_demande(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:refuser_demande', args=[self.demande.pk]))
+        self.client.post(reverse('admin_panel:refuser_demande', args=[self.demande.pk]))
         self.assertFalse(Demande.objects.filter(pk=self.demande.pk).exists())
 
 
@@ -119,7 +119,7 @@ class CommissionBackOfficeTests(TestCase):
     def test_confirm_commission_marque_payee(self):
         mission, commission = self._mission_terminee()
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:confirmer_commission', args=[commission.pk]))
+        self.client.post(reverse('admin_panel:confirmer_commission', args=[commission.pk]))
         commission.refresh_from_db()
         self.assertEqual(commission.statut, 'payee')
 
@@ -151,7 +151,7 @@ class AbonnementBackOfficeTests(TestCase):
 
     def test_confirmer_abonnement_active_le_plan(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
+        self.client.post(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
         self.abonnement.refresh_from_db()
         self.presta.refresh_from_db()
         self.assertEqual(self.abonnement.statut, Abonnement.Statut.ACTIF)
@@ -163,7 +163,7 @@ class AbonnementBackOfficeTests(TestCase):
 
     def test_refuser_abonnement_laisse_le_plan(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:refuser_abonnement', args=[self.abonnement.pk]))
+        self.client.post(reverse('admin_panel:refuser_abonnement', args=[self.abonnement.pk]))
         self.abonnement.refresh_from_db()
         self.presta.refresh_from_db()
         self.assertEqual(self.abonnement.statut, Abonnement.Statut.REFUSE)
@@ -176,23 +176,23 @@ class AbonnementBackOfficeTests(TestCase):
 
     def test_confirmer_deux_fois_n_etend_pas_la_periode(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
+        self.client.post(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
         self.abonnement.refresh_from_db()
         date_fin = self.abonnement.date_fin
-        self.client.get(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
+        self.client.post(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
         self.abonnement.refresh_from_db()
         self.assertEqual(self.abonnement.date_fin, date_fin)
 
     def test_confirmer_abonnement_notifie_le_prestataire(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
+        self.client.post(reverse('admin_panel:confirmer_abonnement', args=[self.abonnement.pk]))
         notification = Notification.objects.get(destinataire=self.presta)
         self.assertEqual(notification.type, 'abonnement')
         self.assertFalse(notification.est_lue)
 
     def test_refuser_abonnement_notifie_le_prestataire(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:refuser_abonnement', args=[self.abonnement.pk]))
+        self.client.post(reverse('admin_panel:refuser_abonnement', args=[self.abonnement.pk]))
         notification = Notification.objects.get(destinataire=self.presta)
         self.assertEqual(notification.type, 'abonnement')
 
@@ -201,7 +201,7 @@ class AbonnementBackOfficeTests(TestCase):
             client=self.client_u, titre='À valider', description='x',
             statut=Demande.Statut.EN_ATTENTE)
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:valider_demande', args=[demande.pk]))
+        self.client.post(reverse('admin_panel:valider_demande', args=[demande.pk]))
         notification = Notification.objects.get(destinataire=self.client_u)
         self.assertEqual(notification.type, 'demande')
 
@@ -213,7 +213,7 @@ class AbonnementBackOfficeTests(TestCase):
             client=self.client_u, categorie=categorie, titre='À valider',
             description='x', statut=Demande.Statut.EN_ATTENTE)
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:valider_demande', args=[demande.pk]))
+        self.client.post(reverse('admin_panel:valider_demande', args=[demande.pk]))
         self.assertTrue(Notification.objects.filter(
             destinataire=self.presta, type='demande').exists())
 
@@ -234,7 +234,7 @@ class AbonnementBackOfficeTests(TestCase):
         commission = Commission.objects.create(
             mission=mission, montant=10000, date_limite=timezone.now())
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:confirmer_commission', args=[commission.pk]))
+        self.client.post(reverse('admin_panel:confirmer_commission', args=[commission.pk]))
         notification = Notification.objects.get(destinataire=self.presta)
         self.assertEqual(notification.type, 'commission')
 
@@ -269,7 +269,7 @@ class ConfirmationPaiementTests(TestCase):
 
     def test_confirmer_paiement_marque_paye_et_notifie(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:confirmer_paiement', args=[self.paiement.pk]))
+        self.client.post(reverse('admin_panel:confirmer_paiement', args=[self.paiement.pk]))
         self.paiement.refresh_from_db()
         self.assertEqual(self.paiement.statut, 'paye')
         notification = Notification.objects.get(destinataire=self.presta)
@@ -323,12 +323,118 @@ class LitigeBackOfficeTests(TestCase):
 
     def test_passer_mediation_notifie_les_parties(self):
         self.client.login(username='staff', password='Passw0rd!')
-        self.client.get(reverse('admin_panel:mediation', args=[self.litige.pk]))
+        self.client.post(reverse('admin_panel:mediation', args=[self.litige.pk]))
         self.litige.refresh_from_db()
         self.assertEqual(self.litige.statut, 'mediation')
         for dest in (self.client_u, self.presta):
             self.assertTrue(Notification.objects.filter(
                 destinataire=dest, type='litige').exists())
+
+    def _payer_mission(self, montant=100000):
+        from apps.propositions.models import Paiement
+        return Paiement.objects.create(
+            mission=self.mission, montant=montant,
+            statut=Paiement.Statut.PAYE)
+
+    def _resoudre(self, en_faveur, provider):
+        from unittest.mock import patch
+        with patch('apps.paiements.services.get_provider', return_value=provider):
+            self.client.login(username='staff', password='Passw0rd!')
+            self.client.post(
+                reverse('admin_panel:resoudre_litige', args=[self.litige.pk]),
+                {'en_faveur': en_faveur, 'decision': 'Décision test.'},
+            )
+
+    def test_resoudre_litige_client_rembourse_les_fonds(self):
+        from apps.paiements.providers.base import ResultatReversement
+        from apps.propositions.models import Commission
+        self._payer_mission()
+
+        class _Fake:
+            appels = []
+
+            def initier_reversement(self, **kwargs):
+                self.appels.append(kwargs)
+                return ResultatReversement('9', 'remb_client', 'pending')
+
+            def envoyer_reversement(self, payout_id, telephone=None):
+                return 'sent'
+
+        self._resoudre('client', _Fake())
+        self.litige.refresh_from_db()
+        self.assertEqual(self.litige.reglement_details['statut'], 'rembourse_client')
+        self.assertEqual(self.litige.reglement_details['rembourse_client'], 100000)
+        self.assertFalse(Commission.objects.filter(mission=self.mission).exists())
+
+    def test_resoudre_litige_prestataire_reverse_et_commissionne(self):
+        from apps.paiements.providers.base import ResultatReversement
+        from apps.propositions.models import Commission
+        self._payer_mission()
+
+        class _Fake:
+            def initier_reversement(self, **kwargs):
+                return ResultatReversement('10', 'pout_litige', 'pending')
+
+            def envoyer_reversement(self, payout_id, telephone=None):
+                return 'sent'
+
+        self._resoudre('prestataire', _Fake())
+        self.litige.refresh_from_db()
+        commission = Commission.objects.get(mission=self.mission)
+        self.assertEqual(commission.montant, 5000)
+        self.assertEqual(commission.statut, Commission.Statut.PAYEE)
+        self.assertEqual(self.litige.reglement_details['reverse_prestataire'], 95000)
+
+    def test_resoudre_litige_partage_rembourse_et_reverse(self):
+        from apps.paiements.providers.base import ResultatReversement
+        from apps.propositions.models import Commission
+        self._payer_mission()
+
+        class _Fake:
+            def initier_reversement(self, **kwargs):
+                return ResultatReversement('11', 'pout_partage', 'pending')
+
+            def envoyer_reversement(self, payout_id, telephone=None):
+                return 'sent'
+
+        self._resoudre('partage', _Fake())
+        self.litige.refresh_from_db()
+        commission = Commission.objects.get(mission=self.mission)
+        self.assertEqual(commission.montant, 2500)
+        self.assertEqual(self.litige.reglement_details['rembourse_client'], 50000)
+        self.assertEqual(self.litige.reglement_details['reverse_prestataire'], 47500)
+
+    def test_resoudre_litige_fonds_deja_reverses_ne_paie_pas(self):
+        from apps.propositions.models import Commission
+        Commission.objects.create(
+            mission=self.mission, montant=5000, date_limite=timezone.now(),
+            statut=Commission.Statut.PAYEE)
+
+        class _Fake:
+            def __init__(self):
+                self.appels = 0
+
+            def initier_reversement(self, **kwargs):
+                self.appels += 1
+                raise AssertionError('aucun payout attendu')
+
+        fake = _Fake()
+        self._resoudre('client', fake)
+        self.litige.refresh_from_db()
+        self.assertEqual(fake.appels, 0)
+        self.assertEqual(self.litige.reglement_details['statut'], 'fonds_deja_reverses')
+
+    def test_resoudre_litige_sans_fonds_ne_paie_pas(self):
+        from apps.propositions.models import Commission
+
+        class _Fake:
+            def initier_reversement(self, **kwargs):
+                raise AssertionError('aucun payout attendu')
+
+        self._resoudre('client', _Fake())
+        self.litige.refresh_from_db()
+        self.assertEqual(self.litige.reglement_details['statut'], 'aucun_fonds')
+        self.assertFalse(Commission.objects.filter(mission=self.mission).exists())
 
     def test_resoudre_litige_cloture_mission_demande_et_notifie(self):
         self.client.login(username='staff', password='Passw0rd!')

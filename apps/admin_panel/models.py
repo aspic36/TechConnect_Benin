@@ -6,6 +6,5 @@ sur les modèles des autres apps (accounts, demandes, propositions) pour gérer
 les statistiques, la vérification des prestataires et la modération des contenus.
 """
 
-from django.db import models
 
 # Create your models here.

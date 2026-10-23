@@ -83,7 +83,7 @@ class Evaluation(models.Model):
         ordering = ['-date_creation']
         # Contrainte métier : la note doit toujours être comprise entre 1 et 5.
         constraints = [
-            models.CheckConstraint(check=models.Q(note__gte=1, note__lte=5), name='note_1_5')
+            models.CheckConstraint(condition=models.Q(note__gte=1, note__lte=5), name='note_1_5')
         ]
 
     def __str__(self):
@@ -205,6 +205,10 @@ class Litige(models.Model):
     statut = models.CharField(max_length=20, choices=Statut.choices, default=Statut.OUVERT)
     en_faveur = models.CharField(max_length=20, choices=EnFaveur.choices, blank=True)
     decision = models.TextField(blank=True, verbose_name='Décision de l’équipe')
+    # Détail du règlement financier appliqué à la résolution (montants remboursés
+    # au client, reversés au prestataire, commission retenue, échecs éventuels).
+    reglement_details = models.JSONField(
+        default=dict, blank=True, verbose_name='Règlement financier')
     date_creation = models.DateTimeField(auto_now_add=True)
     date_decision = models.DateTimeField(null=True, blank=True)
 

@@ -165,7 +165,7 @@ class AcceptationTests(BaseTests):
         p1 = self._proposition(self.presta)
         p2 = self._proposition(self.presta2)
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:accepter', args=[p1.pk]))
+        self.client.post(reverse('propositions:accepter', args=[p1.pk]))
         p1.refresh_from_db()
         p2.refresh_from_db()
         self.demande.refresh_from_db()
@@ -179,14 +179,14 @@ class AcceptationTests(BaseTests):
         p1 = self._proposition(self.presta)
         p2 = self._proposition(self.presta2)
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:accepter', args=[p1.pk]))
-        self.client.get(reverse('propositions:accepter', args=[p2.pk]))
+        self.client.post(reverse('propositions:accepter', args=[p1.pk]))
+        self.client.post(reverse('propositions:accepter', args=[p2.pk]))
         self.assertEqual(Mission.objects.count(), 1)
 
     def test_refuser_une_proposition(self):
         proposition = self._proposition()
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:refuser', args=[proposition.pk]))
+        self.client.post(reverse('propositions:refuser', args=[proposition.pk]))
         proposition.refresh_from_db()
         self.assertEqual(proposition.statut, Proposition.Statut.REFUSEE)
 
@@ -210,11 +210,37 @@ class MissionTests(BaseTests):
         mission = self._mission()
         self._payer(mission)
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:clore', args=[mission.pk]))
+        self.client.post(reverse('propositions:clore', args=[mission.pk]))
         mission.refresh_from_db()
         self.demande.refresh_from_db()
         self.assertEqual(mission.statut, Mission.Statut.TERMINEE)
         self.assertEqual(self.demande.statut, Demande.Statut.CLOTUREE)
+
+    def test_clore_refusee_en_get(self):
+        mission = self._mission()
+        self._payer(mission)
+        self.client.login(username='client', password='Passw0rd!')
+        reponse = self.client.get(reverse('propositions:clore', args=[mission.pk]))
+        self.assertEqual(reponse.status_code, 405)
+        mission.refresh_from_db()
+        self.assertEqual(mission.statut, Mission.Statut.EN_COURS)
+
+    def test_clore_reservee_au_client(self):
+        mission = self._mission()
+        self._payer(mission)
+        self.client.login(username='presta', password='Passw0rd!')
+        self.client.post(reverse('propositions:clore', args=[mission.pk]))
+        mission.refresh_from_db()
+        self.assertEqual(mission.statut, Mission.Statut.EN_COURS)
+        self.assertFalse(Commission.objects.filter(mission=mission).exists())
+
+    def test_accepter_refusee_en_get(self):
+        proposition = self._proposition()
+        self.client.login(username='client', password='Passw0rd!')
+        reponse = self.client.get(reverse('propositions:accepter', args=[proposition.pk]))
+        self.assertEqual(reponse.status_code, 405)
+        proposition.refresh_from_db()
+        self.assertEqual(proposition.statut, Proposition.Statut.ENVOYEE)
 
 
 @override_settings(FEDAPAY_SECRET_KEY='', FEDAPAY_BASE_URL='')
@@ -233,7 +259,7 @@ class EvaluationTests(BaseTests):
         mission = self._mission()
         self._payer(mission)
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:clore', args=[mission.pk]))
+        self.client.post(reverse('propositions:clore', args=[mission.pk]))
         self.client.post(
             reverse('propositions:evaluer', args=[mission.pk]),
             {'note': 5, 'commentaire': 'Excellent travail'},
@@ -323,7 +349,7 @@ class PaiementTests(BaseTests):
                 return 'approved'
         with patch('apps.paiements.services.get_provider', return_value=_Fake()):
             self.client.login(username='client', password='Passw0rd!')
-            reponse = self.client.get(
+            reponse = self.client.post(
                 reverse('propositions:verifier_paiement', args=[mission.pk]))
         self.assertRedirects(reponse, reverse('propositions:detail_mission', args=[mission.pk]))
         mission.paiements.get().refresh_from_db()
@@ -340,7 +366,7 @@ class PaiementTests(BaseTests):
                 return 'failed'
         with patch('apps.paiements.services.get_provider', return_value=_Fake()):
             self.client.login(username='client', password='Passw0rd!')
-            self.client.get(reverse('propositions:verifier_paiement', args=[mission.pk]))
+            self.client.post(reverse('propositions:verifier_paiement', args=[mission.pk]))
         self.assertEqual(mission.paiements.get().statut, Paiement.Statut.ECHEC)
 
 
@@ -352,7 +378,7 @@ class CommissionTests(BaseTests):
         mission = self._mission()
         self._payer(mission)
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:clore', args=[mission.pk]))
+        self.client.post(reverse('propositions:clore', args=[mission.pk]))
         commission = Commission.objects.get(mission=mission)
         # Pourcentage configuré appliqué au prix de la proposition acceptée.
         self.assertEqual(commission.montant,
@@ -365,7 +391,7 @@ class CommissionTests(BaseTests):
     def test_clore_mission_bloque_sans_paiement(self):
         mission = self._mission()
         self.client.login(username='client', password='Passw0rd!')
-        reponse = self.client.get(reverse('propositions:clore', args=[mission.pk]))
+        reponse = self.client.post(reverse('propositions:clore', args=[mission.pk]))
         self.assertRedirects(reponse, reverse('propositions:detail_mission', args=[mission.pk]))
         mission.refresh_from_db()
         self.assertEqual(mission.statut, Mission.Statut.EN_COURS)
@@ -375,8 +401,8 @@ class CommissionTests(BaseTests):
         mission = self._mission()
         self._payer(mission)
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:clore', args=[mission.pk]))
-        self.client.get(reverse('propositions:clore', args=[mission.pk]))
+        self.client.post(reverse('propositions:clore', args=[mission.pk]))
+        self.client.post(reverse('propositions:clore', args=[mission.pk]))
         self.assertEqual(Commission.objects.filter(mission=mission).count(), 1)
 
     def test_clore_reverse_et_paye_la_commission_automatiquement(self):
@@ -389,7 +415,7 @@ class CommissionTests(BaseTests):
                 return 'sent'
         with patch('apps.paiements.services.get_provider', return_value=_Fake()):
             self.client.login(username='client', password='Passw0rd!')
-            self.client.get(reverse('propositions:clore', args=[mission.pk]))
+            self.client.post(reverse('propositions:clore', args=[mission.pk]))
         commission = Commission.objects.get(mission=mission)
         self.assertEqual(commission.statut, Commission.Statut.PAYEE)
         self.assertEqual(commission.reference_payout, 'pout_demo')
@@ -406,7 +432,7 @@ class NotificationDeclenchementTests(BaseTests):
         from apps.accounts.models import Notification
         proposition = self._proposition()
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('propositions:accepter', args=[proposition.pk]))
+        self.client.post(reverse('propositions:accepter', args=[proposition.pk]))
         self.assertTrue(Notification.objects.filter(
             destinataire=self.presta, type='mission').exists())
 

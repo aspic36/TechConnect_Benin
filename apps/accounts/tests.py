@@ -125,9 +125,10 @@ class ValidationAvatarTests(TestCase):
         self.assertFalse(self.utilisateur.avatar)
 
     def test_image_valide_acceptee(self):
+        from io import BytesIO
+
         from django.core.files.uploadedfile import SimpleUploadedFile
         from PIL import Image
-        from io import BytesIO
         buffer = BytesIO()
         Image.new('RGB', (10, 10), 'indigo').save(buffer, format='PNG')
         reponse = self.client.post(reverse('accounts:modifier_profil'), {
@@ -139,6 +140,7 @@ class ValidationAvatarTests(TestCase):
 
     def test_avatar_trop_lourd_refuse(self):
         from django.core.exceptions import ValidationError
+
         from .validators import TAILLE_MAX_AVATAR_OCTETS, valider_taille_avatar
 
         class Fichier:
@@ -410,3 +412,27 @@ class EmailsTransactionnelsTests(TestCase):
         sans_email = User.objects.create_user(
             username='sansmail', password='Passw0rd!', role=User.Role.CLIENT)
         self.assertEqual(envoyer_email([sans_email], 'Sujet', 'Contenu'), 0)
+
+
+class ReinitialisationMotDePasseTests(TestCase):
+
+    def setUp(self):
+        self.utilisateur = User.objects.create_user(
+            username='oublie', email='oublie@mail.fr', password='Passw0rd!',
+            role=User.Role.CLIENT)
+
+    def test_demande_envoie_un_lien_par_email(self):
+        from django.core import mail
+        reponse = self.client.post(
+            reverse('accounts:password_reset'), {'email': 'oublie@mail.fr'})
+        self.assertRedirects(reponse, reverse('accounts:password_reset_done'))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['oublie@mail.fr'])
+        self.assertIn('/reinitialiser/', mail.outbox[0].body)
+
+    def test_email_inconnu_ne_revele_rien(self):
+        from django.core import mail
+        reponse = self.client.post(
+            reverse('accounts:password_reset'), {'email': 'inconnu@mail.fr'})
+        self.assertRedirects(reponse, reverse('accounts:password_reset_done'))
+        self.assertEqual(len(mail.outbox), 0)

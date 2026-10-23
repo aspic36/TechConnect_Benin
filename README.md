@@ -17,7 +17,7 @@ Plateforme béninoise de mise en relation entre **clients** (besoins informatiqu
 - Soumettre une proposition (prix, délais, message)
 - Suivre ses propositions et ses missions
 - Recevoir les évaluations des clients
-- Régler ses commissions (10% du prix des missions clôturées)
+- Commission de 5 % retenue automatiquement sur le reversement à la clôture
 
 **🔵 Commun**
 - Messagerie intégrée par mission (restreinte aux 2 parties)
@@ -128,9 +128,36 @@ python3 manage.py check              # vérifier la configuration
 python3 manage.py makemigrations     # générer des migrations
 python3 manage.py migrate            # appliquer les migrations
 python3 manage.py shell              # console interactive
+python3 manage.py test               # tests (rapides : e-mails locaux, hash MD5)
+ruff check .                         # lint (pip install -r requirements-dev.txt)
+coverage run manage.py test && coverage report  # couverture
 ```
 
 - **Adminer** (base de données) : http://127.0.0.1:8081 — serveur `db`, identifiants du `.env`.
+
+## 🚀 Production (Nginx + gunicorn)
+
+```bash
+pip install -r requirements.txt
+python3 manage.py migrate
+python3 manage.py collectstatic --noinput
+gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 3
+```
+
+Variables minimales dans l'environnement du service (pas dans le code) :
+
+```bash
+DJANGO_DEBUG=False
+DJANGO_SECRET_KEY=<clé longue et aléatoire>
+DJANGO_ALLOWED_HOSTS=techconnect.bj,www.techconnect.bj
+DJANGO_CSRF_TRUSTED_ORIGINS=https://techconnect.bj,https://www.techconnect.bj
+```
+
+- Nginx sert `/media/` (avatars, pièces jointes) et transmet `X-Forwarded-Proto`
+  (voir `deploy/techconnect_nginx.conf`) ; sans cela Django redirige en boucle
+  quand `DEBUG=False`.
+- Un modèle de service systemd est fourni : `deploy/techconnect.service`.
+- La réinitialisation du mot de passe exige un backend e-mail valide (`EMAIL_HOST`).
 
 ## 📚 Documentation
 
@@ -144,11 +171,13 @@ python3 manage.py shell              # console interactive
 - [x] Tests automatisés (`tests.py` dans chaque app)
 - [x] Édition du profil (avatar, bio, coordonnées)
 - [x] Back-office : modération des demandes et gestion des litiges
-- [x] Paiements (accord direct ; escrow / Mobile Money en Phase future)
+- [x] Paiements escrow FedaPay (Mobile Money + webhook signé + reversement)
 - [x] Sécurité : anti brute-force connexion, validation des avatars
+- [x] Mot de passe oublié par e-mail
+- [x] Règlement financier des litiges (remboursement client / reversement prestataire / partage)
+- [x] CI GitHub Actions + ruff + couverture
 - [x] Sauvegardes MySQL automatiques (cron, rotation 14 jours)
-- [x] Monétisation : commission 10% + sanctions (suspension → bannissement)
-- [x] Monétisation : abonnements prestataires (Gratuit 3 propositions/mois, Standard 15, Pro illimité)
+- [x] Monétisation : commission 5 % + abonnements prestataires (Gratuit 3 propositions/mois, Standard 15, Pro illimité)
 - [x] UX & notifications : cartes d'abonnement cliquables, barre latérale par rôle, cloche de notifications, recharge du quota le 1er du mois
 - [ ] Déploiement production (Linux + Nginx + HTTPS)
 - [ ] API REST + application mobile (Flutter)

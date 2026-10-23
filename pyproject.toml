@@ -1,0 +1,18 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["migrations", "staticfiles", "media", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+# Les longueurs de ligne sont gérées par le formateur ; pas de blocage CI.
+ignore = ["E501"]
+
+[tool.coverage.run]
+source = ["apps"]
+omit = ["*/migrations/*", "*/tests.py", "manage.py", "config/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 80

@@ -11,16 +11,18 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
-from django.db.models import Avg, Sum
+from django.db import transaction
+from django.db.models import Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from apps.accounts.emails import envoyer_email
 from apps.accounts.models import Abonnement, Notification, User
 from apps.accounts.notifications import creer_notification
 from apps.demandes.models import Categorie, Demande, FavorisDemande
-from apps.paiements.services import confirmer_paiement as confirmer_paiement_service
+from apps.paiements import services
 from apps.propositions.models import Commission, Litige, Mission, Paiement
 
 
@@ -134,6 +136,7 @@ def liste_prestataires(request):
 
 
 @staff_member_required
+@require_POST
 def verifier_prestataire(request, pk):
     """Marque un prestataire comme vérifié par l'équipe administrative."""
     prestataire = User.objects.get(pk=pk)
@@ -151,6 +154,7 @@ def liste_demandes(request):
 
 
 @staff_member_required
+@require_POST
 def valider_demande(request, pk):
     """Approuve une demande en attente : elle passe au statut en_cours (publique).
 
@@ -205,6 +209,7 @@ def valider_demande(request, pk):
 
 
 @staff_member_required
+@require_POST
 def refuser_demande(request, pk):
     """Supprime une demande jugée non conforme lors de la modération."""
     demande = Demande.objects.get(pk=pk)
@@ -232,6 +237,7 @@ def liste_litiges(request):
 
 
 @staff_member_required
+@require_POST
 def passer_mediation(request, pk):
     """Ouvre une médiation : invite les deux parties à échanger dans la messagerie."""
     litige = get_object_or_404(Litige, pk=pk)
@@ -252,31 +258,48 @@ def passer_mediation(request, pk):
 
 
 @staff_member_required
+@require_POST
 def resoudre_litige(request, pk):
-    """Résout un litige : clôture la mission et sa demande, notifie la décision."""
-    litige = get_object_or_404(Litige, pk=pk)
-    if litige.statut == Litige.Statut.CLOS:
-        messages.info(request, 'Ce litige est déjà clos.')
-        return redirect('admin_panel:litiges')
+    """Résout un litige : clôture, applique la décision financière, notifie."""
     decision = request.POST.get('decision', '').strip()
     en_faveur = request.POST.get('en_faveur', '')
     if en_faveur not in Litige.EnFaveur.values:
-        en_faveur = ''
-    litige.decision = decision
-    litige.en_faveur = en_faveur
-    litige.statut = Litige.Statut.CLOS
-    litige.date_decision = timezone.now()
-    litige.save()
-    # La mission et sa demande sont clôturées définitivement.
-    mission = litige.mission
-    mission.statut = Mission.Statut.CLOTUREE
-    mission.save(update_fields=['statut'])
-    mission.demande.statut = Demande.Statut.CLOTUREE
-    mission.demande.save(update_fields=['statut'])
+        messages.error(request, 'Choisis une décision pour résoudre le litige.')
+        return redirect('admin_panel:litiges')
+    with transaction.atomic():
+        litige = get_object_or_404(Litige.objects.select_for_update(), pk=pk)
+        if litige.statut == Litige.Statut.CLOS:
+            messages.info(request, 'Ce litige est déjà clos.')
+            return redirect('admin_panel:litiges')
+        litige.decision = decision
+        litige.en_faveur = en_faveur
+        litige.statut = Litige.Statut.CLOS
+        litige.date_decision = timezone.now()
+        litige.save()
+        # La mission et sa demande sont clôturées définitivement.
+        mission = litige.mission
+        mission.statut = Mission.Statut.CLOTUREE
+        mission.save(update_fields=['statut'])
+        mission.demande.statut = Demande.Statut.CLOTUREE
+        mission.demande.save(update_fields=['statut'])
+
+    # Mouvements financiers hors transaction (appels réseau FedaPay).
+    details = services.regler_litige(litige)
+    resume = ''
+    if details.get('rembourse_client'):
+        resume += f' Remboursement client : {details["rembourse_client"]} FCFA.'
+    if details.get('reverse_prestataire'):
+        resume += (f' Reversement prestataire : {details["reverse_prestataire"]} FCFA'
+                   f' (commission {details.get("commission", 0)} FCFA).')
+    if details.get('statut') == 'fonds_deja_reverses':
+        resume += ' Fonds déjà reversés : traitement manuel nécessaire.'
+    elif details.get('statut') == 'aucun_fonds':
+        resume += ' Aucun fonds encaissé : aucun mouvement financier.'
+
     message = (
         f'Le litige sur « {mission.demande.titre} » est résolu. '
         f'Décision : {litige.get_en_faveur_display() or "avis de l’équipe"}. '
-        f'{decision or "Merci de votre confiance."}'
+        f'{decision or "Merci de votre confiance."}{resume}'
     )
     creer_notification(
         [mission.client, mission.prestataire],
@@ -289,11 +312,11 @@ def resoudre_litige(request, pk):
         f'Litige résolu — {mission.demande.titre}',
         f'Le litige sur « <strong>{mission.demande.titre}</strong> » est résolu. '
         f'Décision : {litige.get_en_faveur_display() or "avis de l’équipe"}. '
-        f'{decision or "Merci de votre confiance."}',
+        f'{decision or "Merci de votre confiance."}{resume}',
         bouton='Voir la mission',
         lien=reverse('propositions:detail_mission', args=[mission.pk]),
     )
-    messages.success(request, f'Litige résolu : {mission.demande.titre}.')
+    messages.success(request, f'Litige résolu : {mission.demande.titre}.{resume}')
     return redirect('admin_panel:litiges')
 
 
@@ -311,6 +334,7 @@ def liste_commissions(request):
 
 
 @staff_member_required
+@require_POST
 def confirmer_commission(request, pk):
     """Marque une commission comme réglée (reversement manuel de blocage)."""
     commission = get_object_or_404(Commission, pk=pk)
@@ -342,11 +366,12 @@ def liste_paiements(request):
 
 
 @staff_member_required
+@require_POST
 def confirmer_paiement(request, pk):
     """Confirme un paiement en attente (virement bancaire ou repli local)."""
     paiement = get_object_or_404(Paiement, pk=pk)
     if paiement.statut == Paiement.Statut.EN_ATTENTE:
-        confirmer_paiement_service(paiement)
+        services.confirmer_paiement(paiement)
         messages.success(
             request,
             f'Paiement de {paiement.montant} FCFA confirmé pour '
@@ -369,6 +394,7 @@ def liste_abonnements(request):
 
 
 @staff_member_required
+@require_POST
 def confirmer_abonnement(request, pk):
     """Confirme une demande d'abonnement et active la période sur le compte."""
     abonnement = get_object_or_404(Abonnement, pk=pk)
@@ -402,6 +428,7 @@ def confirmer_abonnement(request, pk):
 
 
 @staff_member_required
+@require_POST
 def refuser_abonnement(request, pk):
     """Refuse une demande d'abonnement (le compte reste sur le plan courant)."""
     abonnement = get_object_or_404(Abonnement, pk=pk)

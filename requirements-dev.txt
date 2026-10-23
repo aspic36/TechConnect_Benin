@@ -1,0 +1,4 @@
+# Outils de développement et de CI (non requis en production).
+-r requirements.txt
+ruff
+coverage

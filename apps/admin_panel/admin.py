@@ -4,6 +4,5 @@ Enregistrement des modèles du back-office dans l'interface d'administration Dja
 Aucun modèle spécifique à cette app : rien n'est enregistré ici pour l'instant.
 """
 
-from django.contrib import admin
 
 # Register your models here.

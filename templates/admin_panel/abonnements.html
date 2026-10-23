@@ -27,8 +27,14 @@
                 </div>
                 {% if a.statut == 'en_attente' %}
                     <div class="actions">
-                        <a class="btn btn-success btn-sm" href="{% url 'admin_panel:confirmer_abonnement' a.pk %}">✓ Confirmer</a>
-                        <a class="btn btn-ghost btn-sm" href="{% url 'admin_panel:refuser_abonnement' a.pk %}">✕ Refuser</a>
+                        <form method="post" action="{% url 'admin_panel:confirmer_abonnement' a.pk %}" style="display: inline;">
+                            {% csrf_token %}
+                            <button class="btn btn-success btn-sm" type="submit">✓ Confirmer</button>
+                        </form>
+                        <form method="post" action="{% url 'admin_panel:refuser_abonnement' a.pk %}" style="display: inline;">
+                            {% csrf_token %}
+                            <button class="btn btn-ghost btn-sm" type="submit">✕ Refuser</button>
+                        </form>
                     </div>
                 {% endif %}
             </div>
