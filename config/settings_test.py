@@ -5,9 +5,14 @@ production (redirection HTTPS, HSTS) et les envois d'e-mails.
 """
 
 from .settings import *  # noqa: F401,F403
+from .settings import STORAGES
 
 DEBUG = True
 SECURE_SSL_REDIRECT = False
 SECURE_HSTS_SECONDS = 0
 EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
+
+# Pas de manifeste collectstatic en CI : sert les fichiers statiques bruts.
+STORAGES['staticfiles']['BACKEND'] = (
+    'django.contrib.staticfiles.storage.StaticFilesStorage')
