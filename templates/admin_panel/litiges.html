@@ -30,7 +30,7 @@
                     <p class="card-text" style="margin-top: 0.5rem;">📝 <em>{{ l.motif }}</em></p>
                     {% if l.piece_jointe %}
                         <p class="card-meta">
-                            📎 <a href="{{ l.piece_jointe.url }}" target="_blank" rel="noopener">Voir la pièce jointe</a>
+                            📎 <a href="{% url 'propositions:piece_jointe_litige' l.pk %}" target="_blank" rel="noopener">Voir la pièce jointe</a>
                         </p>
                     {% endif %}
                 </div>

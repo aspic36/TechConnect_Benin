@@ -109,7 +109,7 @@
     </div>
     <p class="card-text">Signalé par <strong>{{ mission.litige.signaleur.username }}</strong> : « {{ mission.litige.motif }} »</p>
     {% if mission.litige.piece_jointe %}
-        <p class="card-meta">📎 <a href="{{ mission.litige.piece_jointe.url }}" target="_blank" rel="noopener">Voir la pièce jointe</a></p>
+        <p class="card-meta">📎 <a href="{% url 'propositions:piece_jointe_litige' mission.litige.pk %}" target="_blank" rel="noopener">Voir la pièce jointe</a></p>
     {% endif %}
     {% if mission.litige.statut == 'mediation' %}
         <p class="card-meta">🤝 Médiation engagée : échange avec l’autre partie dans la messagerie.</p>

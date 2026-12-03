@@ -10,7 +10,9 @@ lancement et clôture de mission, évaluation (note 1-5) et paiement accord dire
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -24,7 +26,7 @@ from apps.paiements import services
 from apps.paiements.providers.fedapay import ErreurFedaPay, PaiementNonAutorise
 
 from .forms import EvaluationForm, PropositionForm, SignalerLitigeForm
-from .models import Mission, Paiement, Proposition
+from .models import Litige, Mission, Paiement, Proposition
 
 
 @login_required
@@ -412,3 +414,19 @@ def verifier_paiement(request, pk):
     else:
         messages.info(request, 'Les paiements sont toujours en attente de confirmation.')
     return redirect('propositions:detail_mission', pk=mission.pk)
+
+
+@login_required
+def piece_jointe_litige(request, pk):
+    """Sert la pièce jointe d'un litige uniquement aux parties de la mission + staff."""
+    litige = get_object_or_404(Litige, pk=pk)
+    mission = litige.mission
+    if request.user not in (mission.client, mission.prestataire) and not request.user.is_staff:
+        raise PermissionDenied
+    if not litige.piece_jointe:
+        raise Http404
+    nom = litige.piece_jointe.name.rsplit('/', 1)[-1]
+    response = FileResponse(litige.piece_jointe.open('rb'), as_attachment=True, filename=nom)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'no-store'
+    return response

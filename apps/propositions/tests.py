@@ -490,3 +490,35 @@ class LitigeTests(BaseTests):
         )
         self.assertEqual(reponse.status_code, 302)
         self.assertEqual(Litige.objects.count(), 0)
+
+
+class PieceJointeLitigeTests(BaseTests):
+    """La pièce jointe d'un litige n'est plus servie publiquement : accès contrôlé."""
+
+    def _litige(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        mission = self._mission()
+        mission.statut = Mission.Statut.LITIGE
+        mission.save(update_fields=['statut'])
+        litige = Litige.objects.create(
+            mission=mission, signaleur=self.client_u, motif='x',
+            piece_jointe=SimpleUploadedFile('preuve.txt', b'preuve'))
+        return mission, litige
+
+    def test_partie_peut_telecharger(self):
+        mission, litige = self._litige()
+        self.client.force_login(self.client_u)
+        r = self.client.get(f'/propositions/litiges/{litige.pk}/piece-jointe/')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('attachment', r['Content-Disposition'])
+
+    def test_tiers_refuse(self):
+        mission, litige = self._litige()
+        self.client.force_login(self.presta2)
+        r = self.client.get(f'/propositions/litiges/{litige.pk}/piece-jointe/')
+        self.assertEqual(r.status_code, 403)
+
+    def test_anonyme_redirige(self):
+        mission, litige = self._litige()
+        r = self.client.get(f'/propositions/litiges/{litige.pk}/piece-jointe/')
+        self.assertEqual(r.status_code, 302)
