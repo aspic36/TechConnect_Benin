@@ -30,15 +30,11 @@ from .models import Mission, Paiement, Proposition
 @login_required
 def soumettre_proposition(request, pk):
     """Permet à un prestataire de soumettre une offre pour une demande donnée."""
-    demande = get_object_or_404(Demande, pk=pk)
+    demande = get_object_or_404(Demande, pk=pk, statut=Demande.Statut.EN_COURS)
     # Seul un prestataire peut soumettre une proposition.
     if request.user.role != 'prestataire':
         messages.error(request, 'Seul un prestataire peut soumettre une proposition.')
         return redirect('demandes:catalogue')
-    # Une demande déjà lancée ou clôturée ne reçoit plus de propositions.
-    if demande.statut not in (Demande.Statut.EN_COURS, Demande.Statut.EN_ATTENTE):
-        messages.warning(request, 'Cette demande ne reçoit plus de propositions.')
-        return redirect('demandes:detail_demande', pk=demande.pk)
     # Quota mensuel de propositions selon le plan d'abonnement du prestataire.
     autorise, utilisees, quota = request.user.peut_proposer()
     if not autorise:
