@@ -1,6 +1,6 @@
 # Dépendances Python du projet TechConnect Bénin.
 # Installer avec : pip install -r requirements.txt
-Django==5.2.18
+Django==5.2.20
 PyMySQL
 python-dotenv
 Pillow

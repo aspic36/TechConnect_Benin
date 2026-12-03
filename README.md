@@ -33,7 +33,7 @@ Plateforme béninoise de mise en relation entre **clients** (besoins informatiqu
 
 | Composant | Technologie |
 |---|---|
-| Backend | Python 3.14 + Django 4.2 (templates Jinja2) |
+| Backend | Python 3.14 + Django 5.2 (templates Jinja2) |
 | Base de données | MySQL 8.0 (Docker, port 3307) |
 | Frontend | HTML / CSS / JS, design system maison « moderne & coloré » |
 | Langue | Français (`fr-fr`) · Fuseau `Africa/Porto-Novo` |

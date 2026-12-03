@@ -29,7 +29,7 @@ Plateforme béninoise de mise en relation entre **clients** (besoins informatiqu
 | Composant | Technologie | Version |
 |---|---|---|
 | Frontend | HTML5, CSS3, JavaScript (templates Django + Jinja2) | — |
-| Backend | Python + Django (API REST) | Python 3.14 / Django 4.2 |
+| Backend | Python + Django (API REST) | Python 3.14 / Django 5.2 |
 | Base de données | MySQL (conteneur Docker) | 8.0 |
 | Connecteur BDD | PyMySQL | 1.2 |
 | Admin BDD (dev) | Adminer (conteneur Docker) | port 8081 |
