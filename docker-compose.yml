@@ -1,6 +1,6 @@
 services:
   db:
-    image: mysql:8.0
+    image: mysql:8.0.44
     container_name: techconnect_db
     restart: always
     environment:
@@ -9,16 +9,26 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"
+    networks:
+      - techconnect
     volumes:
       - db_data:/var/lib/mysql
 
   adminer:
-    image: adminer
+    image: adminer:4.8.1
     container_name: techconnect_adminer
     restart: always
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
+    networks:
+      - techconnect
+    # En production, retirer le service adminer ou le protéger (auth, accès réseau restreint).
+    profiles:
+      - dev
+
+networks:
+  techconnect:
 
 volumes:
   db_data:
