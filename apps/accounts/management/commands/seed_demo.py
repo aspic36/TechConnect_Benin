@@ -17,9 +17,12 @@ puis recree l'ensemble des objets.
 
 from datetime import timedelta
 
+import os
+
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 
 from apps.accounts.models import Abonnement, User
 from apps.demandes.models import Categorie, Demande
@@ -33,8 +36,6 @@ from apps.propositions.models import (
     Proposition,
 )
 
-# Mot de passe unique pour tous les comptes de demonstration
-MOT_DE_PASSE = 'Demo@2026!'
 
 # Categories de services proposées sur la plateforme
 CATEGORIES = [
@@ -71,6 +72,11 @@ class Command(BaseCommand):
         7. Creation de messages de messagerie
         8. Creation d'evaluations croisees
         """
+        # Interdit en production : mot de passe démo connu + données fictives.
+        if not settings.DEBUG:
+            raise CommandError('seed_demo ne doit pas être exécuté en production (DEBUG=False).')
+        # Mot de passe démo : fourni par SEED_DEMO_PASSWORD, sinon aléatoire. Jamais en dur ni affiché.
+        mot_de_passe = os.environ.get('SEED_DEMO_PASSWORD') or get_random_string(16)
         # --- 1. Nettoyage ---
         self.stdout.write('Nettoyage des données de démo existantes…')
         User.objects.filter(username__in=UTILISATEURS_DEMO).delete()
@@ -83,19 +89,19 @@ class Command(BaseCommand):
         # --- 3. Utilisateurs de démo ---
         maintenant = timezone.now()
         amina = User.objects.create_user(
-            username='amina', password=MOT_DE_PASSE, role=User.Role.CLIENT,
+            username='amina', password=mot_de_passe, role=User.Role.CLIENT,
             first_name='Amina', last_name='Dossou',
             phone='97 10 22 33', ville='Cotonou',
             company_name='', bio='Gérante d\'un salon de coiffure à Cotonou.',
         )
         codjo = User.objects.create_user(
-            username='codjo', password=MOT_DE_PASSE, role=User.Role.CLIENT,
+            username='codjo', password=mot_de_passe, role=User.Role.CLIENT,
             first_name='Codjo', last_name='Ahouansou',
             phone='95 44 55 66', ville='Porto-Novo',
             company_name='Association Espoir', bio='Secrétaire général de l\'association Espoir.',
         )
         yves = User.objects.create_user(
-            username='yves', password=MOT_DE_PASSE, role=User.Role.PRESTATAIRE,
+            username='yves', password=mot_de_passe, role=User.Role.PRESTATAIRE,
             first_name='Yves', last_name='Kinhoun',
             phone='91 88 99 00', ville='Abomey-Calavi', company_name='Yves Tech Services',
             bio='Développeur web et mobile, 6 ans d\'expérience.', is_verified=True,
@@ -103,13 +109,13 @@ class Command(BaseCommand):
             date_fin_plan=maintenant + timedelta(days=25),
         )
         farida = User.objects.create_user(
-            username='farida', password=MOT_DE_PASSE, role=User.Role.PRESTATAIRE,
+            username='farida', password=mot_de_passe, role=User.Role.PRESTATAIRE,
             first_name='Farida', last_name='Migan',
             phone='90 12 34 56', ville='Cotonou', company_name='Farida Digital',
             bio='Webdesigner et intégratrice, passionnée de UI/UX.', is_verified=True,
         )
         nassirou = User.objects.create_user(
-            username='nassirou', password=MOT_DE_PASSE, role=User.Role.PRESTATAIRE,
+            username='nassirou', password=mot_de_passe, role=User.Role.PRESTATAIRE,
             first_name='Nassirou', last_name='Salou',
             phone='94 56 78 90', ville='Parakou', company_name='Nassirou Réseaux',
             bio='Ingénieur réseaux et télécoms.',
@@ -410,7 +416,7 @@ class Command(BaseCommand):
 
         # --- 14. Message de succes ---
         self.stdout.write(self.style.SUCCESS(
-            'Données de démo prêtes ! Comptes (mot de passe "Demo@2026!") : '
+            'Données de démo prêtes ! Comptes (mot de passe non affiché ; fournir SEED_DEMO_PASSWORD) : '
             'amina (client), codjo (client), yves (prestataire, plan Pro), '
             'farida (prestataire), nassirou (prestataire, abonnement Standard en attente).'
         ))

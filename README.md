@@ -94,7 +94,7 @@ python3 manage.py runserver
 
 ## 👤 Comptes de démonstration
 
-Après avoir lancé `seed_demo`, connecte-toi avec le mot de passe **`Demo@2026!`** :
+Après avoir lancé `seed_demo`, connecte-toi avec le mot de passe fourni par `SEED_DEMO_PASSWORD` (sinon aléatoire, non affiché) :
 
 | Utilisateur | Rôle | Détail |
 |---|---|---|
