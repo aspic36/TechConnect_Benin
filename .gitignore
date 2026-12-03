@@ -45,3 +45,6 @@ staticfiles/
 # Couverture
 .coverage
 htmlcov/
+
+# Cache Django (fichier)
+cache/

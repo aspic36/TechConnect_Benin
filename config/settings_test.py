@@ -16,3 +16,6 @@ PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 # Pas de manifeste collectstatic en CI : sert les fichiers statiques bruts.
 STORAGES['staticfiles']['BACKEND'] = (
     'django.contrib.staticfiles.storage.StaticFilesStorage')
+
+# Cache mémoire isolé pour les tests.
+CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}

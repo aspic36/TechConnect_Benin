@@ -1,47 +1,52 @@
-"""
-Module de securite pour l'application accounts.
+"""Protection anti brute-force pour la connexion.
 
-Implemente la protection contre les attaques par force brute sur la page
-de connexion en comptabilisant les tentatives echouees dans le cache
-Django.  Apres un nombre configurable d'echecs consecutifs, le login est
-bloque pendant une duree definie.
-"""
+Compte les échecs dans le cache (partagé entre workers en production).
+Le login est normalisé (casse + espaces) et la clé combine login + IP client
+pour éviter qu'un tiers bloque un compte et qu'une variante de casse
+contourne le blocage."""
+
+import hashlib
 
 from django.core.cache import cache
 
-# Nombre maximal de tentatives echouees avant blocage
 MAX_TENTATIVES_ECHOUEES = 5
-# Duree du blocage en secondes (15 minutes)
 DUREE_BLOCAGE_SECONDES = 60 * 15
 
 
-def _clef_bruteforce(username):
-    """Genere la clef de cache unique pour le compteur d'echecs d'un login."""
-    return f'connexion_echoue:{username}'
+def _normaliser(username):
+    return (username or '').strip().lower()
 
 
-def tentative_autorisee(username):
-    """Renvoie ``True`` si l'utilisateur ``username`` peut encore tenter de se connecter.
-
-    La tentative est refusee lorsque le compteur d'echecs en cache atteint
-    ou depasse ``MAX_TENTATIVES_ECHOUEES``.
-    """
-    return cache.get(_clef_bruteforce(username), 0) < MAX_TENTATIVES_ECHOUEES
-
-
-def reinitialiser_echecs(username):
-    """Supprime le compteur d'echecs du cache pour ``username``.
-
-    Appele apres une connexion reussie.
-    """
-    cache.delete(_clef_bruteforce(username))
+def client_ip(request):
+    """IP client réelle (derrière un proxy de confiance, sinon REMOTE_ADDR)."""
+    real = request.META.get('HTTP_X_REAL_IP')
+    if real:
+        return real.strip()
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if forwarded:
+        return forwarded.split(',')[-1].strip()
+    return request.META.get('REMOTE_ADDR', '')
 
 
-def enregistrer_echec(username):
-    """Incremente le compteur d'echecs de ``username`` dans le cache.
+def _clef_bruteforce(username, ip=None):
+    login = _normaliser(username)
+    composante = f'{login}|{ip}' if ip else login
+    digest = hashlib.sha256(composante.encode('utf-8')).hexdigest()
+    return f'connexion_echoue:{digest}'
 
-    La clef expire automatiquement apres ``DUREE_BLOCAGE_SECONDES`` secondes
-    pour debloquer l'utilisateur apres la periode de quarantine.
-    """
-    tentatives = cache.get(_clef_bruteforce(username), 0) + 1
-    cache.set(_clef_bruteforce(username), tentatives, DUREE_BLOCAGE_SECONDES)
+
+def tentative_autorisee(username, ip=None):
+    """Renvoie True si le login peut encore tenter (compteur < seuil)."""
+    return cache.get(_clef_bruteforce(username, ip), 0) < MAX_TENTATIVES_ECHOUEES
+
+
+def reinitialiser_echecs(username, ip=None):
+    """Supprime le compteur après une connexion réussie."""
+    cache.delete(_clef_bruteforce(username, ip))
+
+
+def enregistrer_echec(username, ip=None):
+    """Incrémente le compteur ; expiration après la durée de blocage."""
+    clef = _clef_bruteforce(username, ip)
+    tentatives = cache.get(clef, 0) + 1
+    cache.set(clef, tentatives, DUREE_BLOCAGE_SECONDES)

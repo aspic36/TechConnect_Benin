@@ -18,7 +18,9 @@ from .emails import envoyer_email
 from .forms import ConnexionForm, DemandeAbonnementForm, InscriptionForm, ProfilForm, ProjetForm
 from .models import Abonnement, Notification, Projet, User
 from .notifications import notifier_staff
-from .security import enregistrer_echec, reinitialiser_echecs, tentative_autorisee
+from .security import (
+    client_ip, enregistrer_echec, reinitialiser_echecs, tentative_autorisee,
+)
 
 
 def accueil(request):
@@ -103,8 +105,9 @@ def connexion(request):
         return redirect(accueil_selon_role(request.user))
     if request.method == 'POST':
         login_saisi = request.POST.get('username', '')
+        ip = client_ip(request)
         # --- Contre-mesure brute-force : blocage si trop d'echecs ---
-        if not tentative_autorisee(login_saisi):
+        if not tentative_autorisee(login_saisi, ip):
             messages.error(request, 'Trop de tentatives échouées. Réessaie dans 15 minutes.')
             form = ConnexionForm()
         else:
@@ -113,11 +116,12 @@ def connexion(request):
                 user = form.get_user()
                 login(request, user)
                 # Reinitialisation du compteur d'echecs apres succes
-                reinitialiser_echecs(login_saisi)
+                reinitialiser_echecs(login_saisi, ip)
                 messages.success(request, f'Content de te revoir {user.username} !')
                 return redirect(accueil_selon_role(user))
-            # Enregistrement de l'echec dans le cache
-            enregistrer_echec(login_saisi)
+            # Enregistrement de l'echec dans le cache (login connu uniquement)
+            if User.objects.filter(username__iexact=(login_saisi or '').strip()).exists():
+                enregistrer_echec(login_saisi, ip)
     else:
         form = ConnexionForm()
     return render(request, 'accounts/connexion.html', {'form': form})

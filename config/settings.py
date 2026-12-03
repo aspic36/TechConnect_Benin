@@ -117,6 +117,15 @@ LOGIN_URL = 'accounts:connexion'
 # ---------------------------------------------------------------------------
 # Pipeline de traitement des requêtes : sécurité (headers), sessions, CSRF,
 # authentification, messages flash, protection clickjacking.
+
+# Cache partagé entre workers (anti brute-force, throttling).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+        'LOCATION': BASE_DIR / 'cache',
+    }
+}
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     # WhiteNoise : sert les fichiers statiques via Gunicorn (aucun accès
@@ -313,6 +322,7 @@ DEFAULT_FROM_EMAIL = os.getenv('EMAIL_FROM', 'TechConnect Bénin <no-reply@techc
 if 'test' in sys.argv:
     EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 
 # ---------------------------------------------------------------------------
 # Type d'auto-field par défaut
