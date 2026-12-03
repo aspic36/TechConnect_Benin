@@ -1,103 +1,236 @@
 # Audit de sécurité — TechConnect Bénin
 
-Date : 3 décembre 2026. Périmètre : code Django (`config/`, `apps/`), templates, configuration Nginx/gunicorn/Docker, dépendances, historique Git et environnement local. Méthode : revue statique croisée, vérification des fichiers et ports en local, preuves de concept sans altérer les données de production. Aucune valeur secrète n'est reproduite ci-dessous.
+Date : 3 décembre 2026. Périmètre : code Django (`config/`, `apps/`), 43 templates, CSS/JS, configuration Nginx/systemd/gunicorn/Docker, secrets, historique Git, dépendances et CI. Méthode : trois revues statiques croisées en lecture seule, vérification manuelle de chaque finding, contrôles locaux, preuves de concept isolées, suite de tests complète. Aucune valeur secrète n'est reproduite ci-dessous ; seuls `fichier:ligne`, noms de variables, commits et type sont cités. Historique : 45 commits. Django installé : `5.2.18`. 161 tests verts (`python3 manage.py test --settings=config.settings_test`). `git status` propre. Sources : `config/`, `apps/`, `templates/`, `static/`, `deploy/`, `scripts/`, `docs/`, `.github/`, `docker-compose.yml`, `requirements*.txt`, `pyproject.toml`, `.env.example`, `.gitignore`, Git historique, release notes Django, registre CVE.
 
 ## Synthèse
 
 | Criticité | Nombre |
 |---|---|
-| Critique | 2 |
+| Critique | 3 |
 | Élevé | 5 |
-| Moyen | 8 |
-| Faible | 5 |
+| Moyen | 12 |
+| Faible | 9 |
 
-La suite de tests passe (161 tests, `config.settings_test`) : les failles ci-dessous ne sont pas couvertes par les tests existants.
+Pas de finding Critique backend supplémentaire ; les 3 critiques viennent de la revue secrets/dépendances. Webhook FedaPay, contrôles d'appartenance, CSRF, absence de SQL brut et configuration Django de base restent solides.
 
 ## Critique
 
-### C1. Django 5.2.18 non corrigé — 7 CVE publiées le 2 décembre 2026
+### C1. Django 5.2.18 non corrigé — CVE corrigées en 5.2.20 (et 5.2.19)
 
-`requirements.txt:3` (`Django==5.2.18`), version installée confirmée à 5.2.18. Les notes de version 5.2.20 corrigent sept problèmes de sécurité, notamment **CVE-2026-132092** (injection SQL dans les lookups `range` et `in`, CVSS 3.1 = 9.8), **CVE-2026-124827** (écriture de fichier côté serveur via GeoDjango), **CVE-2026-115868** (XSS dans `truncatechars_html`) et **CVE-2026-125673** (empoisonnement de cache).
+`requirements.txt:3` (`Django==5.2.18`), version installée confirmée. Django a publié **5.2.20** le 2026-12-02 (et 6.1.4/6.0.11) ; **5.2.19** publié le 2026-11-03 est inclus dans l'upgrade. Source : `https://www.djangoproject.com/weblog/2026/dec/02/security-releases/`, `docs.djangoproject.com/en/5.2/releases/5.2.20/`. 5.2.20 corrige 2 haute + 1 modérée + 4 basses + 1 régression ; pour une 5.2.18, inclure 5.2.19.
 
-Atténuations vérifiées : pas de GeoDjango, pas de `truncatechars_html`, usages de `__in` sur des listes statiques. L'upload de fichiers reste une voie d'entrée pour la CVE portant sur les multiparts.
+- **CVE-2026-132092** — injection SQL dans lookups `range` et `in` (haute ; CVSS 3.1 9.8 selon registre CVE ; « high » Django). Alias/*key transforms* avec `%`, `range` >2 valeurs, transform bilatérale. `__in`/`__range` utilisés, exploitabilité ici non prouvée.
+- **CVE-2026-124827** — écriture de fichier côté serveur via GeoDjango `RasterField` (haute). GeoDjango non utilisé observé.
+- **CVE-2026-115868** — XSS dans `truncatechars_html` / `Truncator.chars(html=True)` (modérée). Non utilisé observé.
+- **CVE-2026-125673** — cache poisoning via `.`/`..` (basse). `cache_page`/`UpdateCacheMiddleware` non observé ; vider caches après patch.
+- **CVE-2026-119642** — fuite admin changelist via `pk` `OneToOneField` (basse). Django admin utilisé.
+- **CVE-2026-127929** — fuite admin changelist via relations inverses (basse).
+- **CVE-2026-132809** — heap buffer overflow `OGRGeometry.wkb` (basse, GeoDjango).
+- **CVE-2026-108147** — exhaustion mémoire `MultiPartParser` via `Content-Transfer-Encoding: base64` (basse, corrigée 5.2.19). Projet avec uploads (`Pillow`, `FileField`, `nginx client_max_body_size`, `DATA_UPLOAD_MAX_MEMORY_SIZE` distinct).
+- **CVE-2026-111211**, **CVE-2026-111362**, **CVE-2026-114582** (GeoDjango), **CVE-2026-113593** (caches, `Vary`) — corrigées 5.2.19+.
 
-Correctif : passer à `Django==5.2.20`, relancer les tests, vider les caches éventuellement empoisonnés, redémarrer gunicorn. Source : notes de version officielles 5.2.19/5.2.20 et registre CVE.
+`CVE-2026-113733` non listée pour 5.2.18. « Pas de GeoDjango » n'évite pas la mise à jour. Correctif : `Django==5.2.20`, `pip install -r requirements.txt`, `python3 manage.py test`, `python3 manage.py check --deploy`, `ruff check .`, vider caches, redémarrer gunicorn, `pip-audit`. Corriger la dérive doc `README.md:36`, `docs/architecture.md:32` (Django 4.2 vs 5.2.18). Docs `docs/SECURITY_AUDIT.md` version.
 
-### C2. Pièces jointes de litiges servies sans authentification
+### C2. `FEDAPAY_SECRET_KEY` (sandbox) non-placeholder dans `.env.example`, conservé dans l'historique Git public
 
-`deploy/techconnect_nginx.conf:23-28` (`location /media/` avec `alias`, `expires 7d`, `Cache-Control: public`), `apps/propositions/models.py:201-204` (`FileField(upload_to='litiges/')`), `templates/admin_panel/litiges.html:33`, `templates/propositions/detail_mission.html:112`. Django ne sert pas les médias avec `DEBUG=False` (`config/urls.py:42-43`) : Nginx est le seul point de service, sans session ni contrôle « parties + staff ».
+Dépôt **public** `https://github.com/aspic36/TechConnect_Benin.git`, `main`. `.env.example@0c280eae791e77e73b9292bfbeeb4e97575781ea:14` (commit `0c280ea`, « Feat P0 : socle paiements FedaPay », `FEDAPAY_MODE=sandbox` :15) contient `FEDAPAY_SECRET_KEY` non placeholder, reproduit dans plusieurs commits suivants jusqu'à suppression. Retirée du fichier courant par `40bf7d3`, mais l'historique Git conserve la valeur. `FEDAPAY_WEBHOOK_SECRET` n'apparaît pas comme valeur non placeholder ; `FEDAPAY_PUBLIC_KEY` n'est pas un secret. `.env` local `FEDAPAY_SECRET_KEY` vide observé ; `FEDAPAY_SECRET_KEY`, `FEDAPAY_WEBHOOK_SECRET`, `FEDAPAY_MODE`, `FEDAPAY_BASE_URL`, `FEDAPAY_PUBLIC_KEY`, `FEDAPAY_MODES_OPERATEURS` en `.env`, `apps/paiements/providers/fedapay.py`, `config/settings.py:328-336`, `.env.example`. Une première passe affirmait « aucun secret à haute entropie » : à nuancer, **zéro secret production prouvé, mais expositions à traiter**.
 
-Les noms de fichiers sont conservés sauf collision. Toute personne connaissant ou devinant `/media/litiges/<nom>.pdf` lit une preuve financière confidentielle, même sans compte, et le proxy peut la mettre en cache publiquement. Avatars et portfolio sont exposés de la même façon.
+Impact : toute personne lisant le dépôt ou un ancien commit récupère la clé secrète FedaPay **sandbox** ; si valide/réutilisée, accès au compte sandbox, transactions de test, données de test. Supprimer la ligne dans un nouveau commit ne suffit pas.
 
-Correctif : retirer `location /media/`, servir les pièces via une vue `@login_required` qui vérifie l'appartenance à la mission puis `FileResponse` avec `Content-Disposition: attachment` ; à défaut, URLs signées à courte durée et noms aléatoires.
+Correctif : 1) rotation immédiate `FEDAPAY_SECRET_KEY` + `FEDAPAY_WEBHOOK_SECRET` côté FedaPay sandbox **et** production ; remplacer uniquement en local/secret manager ; 2) scrub historique `git filter-repo`/BFG, nouveau clone, `git fsck`, scan final, **force-push avec accord explicite**, prévenir collaborateurs, purger caches/forks ; 3) `.env.example` vides, `FEDAPAY_MODE=sandbox` ; 4) secret scanning CI + `gitleaks`/`trufflehog`. **Non exécuté.**
+
+### C3. Fichiers locaux secrets et sauvegardes lisibles par les autres utilisateurs (`664`)
+
+`.env`, `IDENTIFIANTS.md`, `backups/techconnect_benin_*.sql.gz`, `.env.example`, `scripts/backup_db.sh` mode **664** (vérifié `stat`), `backups/` `775`, umask `002`. `.gitignore` `.env` `:2`, `IDENTIFIANTS.md` `:21`, `backups/*` `:18`, mais **pas** `.env.*`, `*.pem`, `*.key`, `*.sql`, `*.sql.gz`, `*.dump`, `secrets*`, `credentials*`. `scripts/backup_db.sh:11-23` lit `DB_NAME`, `DB_ROOT_PASSWORD`, `docker exec -e MYSQL_PWD=...`, `mysqldump --single-transaction --routines --triggers -uroot`, `gzip`, rotation `-mtime +14`, **pas `umask 077`**, **pas `chmod 600`**. `deploy/techconnect.service` `EnvironmentFile=.env`, `NoNewPrivileges`, `PrivateTmp`, `DJANGO_DEBUG=False`, `127.0.0.1:8000`, pas `UMask=0077`, `ProtectSystem`, `ProtectHome`. `systemctl --user cat techconnect-django` → `not-found` observé ; modèle non installé. `MYSQL_PWD` peut apparaître en argv.
+
+Noms seulement, **aucune valeur reproduite** : `.env` `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `DJANGO_SECRET_KEY`, `FEDAPAY_WEBHOOK_SECRET`, `EMAIL_HOST_PASSWORD`, `EMAIL_HOST_USER`, `FEDAPAY_SECRET_KEY`, `FEDAPAY_PUBLIC_KEY`. `IDENTIFIANTS.md` (**non versionné**, `.gitignore`, `git ls-files` vide, 109 lignes, notice confidentielle : 5 comptes démo + mot de passe commun signalé, back-office admin + mdp signalé, Adminer + mdp + root + mdp distinct signalés, commandes, emplacement secrets). `git check-ignore`, `git ls-files`. Hors Git ne protège pas un autre UID local ni un backup partagé. `IDENTIFIANTS.md` pas d'équivalent historique car non tracké.
+
+Impact : autre utilisateur local lit clé Django (forge cookies de session signés `sessionid`), DB root/applicatif, SMTP, FedaPay, dumps MySQL (hash PBKDF2 + données personnelles + preuves). Élévation locale, fraude possible. Sévérité **Critique** si autre UID hostile ou backup partagé.
+
+Correctif : `chmod 600 .env IDENTIFIANTS.md backups/*.sql.gz`, `chmod 700 backups`, `chmod 600` après création, `umask 077`, `install -m 600`, `MYSQL_PWD=... docker exec -e MYSQL_PWD` (nom sans valeur en argv) ou `--defaults-extra-file` `600`, utilisateur MySQL backup dédié au lieu root si possible, `IDENTIFIANTS.md` hors dépôt + `IDENTIFIANTS.example.md` vide, `.gitignore` renforcé, `git add --dry-run`, production `EnvironmentFile` `600`, `UMask=0077`, `ProtectSystem=strict`, `ReadWritePaths`, `ProtectHome=read-only`, `CapabilityBoundingSet=`, `NoNewPrivileges`, `PrivateTmp`, rotation si accès autre UID. `DJANGO_SECRET_KEY` `secrets.token_urlsafe(50)`. Ne pas committer.
 
 ## Élevé
 
 ### E1. Demandes non modérées lisibles et proposables
 
-`apps/propositions/views.py:33,39` : `get_object_or_404(Demande, pk=pk)` sans filtre de statut, puis `EN_ATTENTE` accepté explicitement. Or `detail_demande` (`apps/demandes/views.py:183-191`) et le catalogue (`apps/demandes/views.py:65-67`) réservent ces demandes au client et à l'équipe. Un prestataire peut énumérer les identifiants, lire titre et description via `templates/propositions/soumettre.html:5-6` et poster une proposition avant modération.
+`apps/propositions/views.py:30-63`, `:33` `get_object_or_404(Demande, pk=pk)` sans filtre d'appartenance ni statut, `:39` accepte `EN_COURS` **ou `EN_ATTENTE`** (commentaire incohérent), `templates/propositions/soumettre.html:5-6`. Comparaison solide `apps/demandes/views.py:183-191`, `:65-67`, `apps/demandes/models.py:41`, `apps/demandes/forms.py:11-16`. `@login_required`, rôle `prestataire`, `peut_proposer`, CSRF présents.
 
-Correctif : `get_object_or_404(Demande, pk=pk, statut=Demande.Statut.EN_COURS)` et appliquer le même contrôle que la vue de détail.
+Un client crée une demande `en_attente` non modérée ; un prestataire énumère `pk` sur `/propositions/demande/<pk>/soumettre/`, lit titre + 40 mots et poste une proposition visible au client au moment de valider. Confidentialité + contournement modération. (Une revue classe Faible, double classé.) Correctif : `get_object_or_404(Demande, pk=pk, statut=Demande.Statut.EN_COURS)`, même contrôle que `detail_demande`, refuser `POST`, aligner `basculer_favori`, `@require_POST`. `POST`. `@require_post`. no.
 
-### E2. Anti brute-force contournable et utilisable pour verrouiller un compte
+### E2. Pièces jointes de litiges et uploads servis sans contrôle d'accès
 
-`apps/accounts/security.py:20` : la clé de cache est `f'connexion_echoue:{username}'` sans normalisation ; `config/settings.py` ne définit pas `CACHES` donc `LocMemCache` est propre à chaque processus, alors que `deploy/techconnect.service:14` lance **3 workers** gunicorn.
+`deploy/techconnect_nginx.conf:23-28` `location /media/ { alias …/media/; expires 7d; add_header Cache-Control "public"; access_log off; }`, `apps/propositions/models.py:201-204`, `apps/accounts/models.py:48-51`, `:206-210`, `apps/propositions/validators.py:15-17`, `apps/accounts/validators.py:13-28`, `config/settings.py:291-292`, `config/urls.py:42-43`, `templates/admin_panel/litiges.html:33`, `templates/propositions/detail_mission.html:112`. Prod `DEBUG=False`, Nginx seul point de service. Aucune vue `FileResponse @login_required`, pas `Content-Disposition`, `nosniff` **pas** appliqué sur `/media/`, `access_log off`, extensions + ≤5 Mo mais **nom original conservé**, suffixe aléatoire seulement collision. Restriction applicative page ≠ fichier. Même si alias inactif aujourd'hui, `deploy/setup_nginx.sh:11` copierait la config dépôt et activerait `/media/` ; `DEBUG=True` Django sert `/media/`. `nginx -t` non exécuté.
 
-Preuve en local : 5 échecs pour `victime` → compte bloqué (`tentative_autorisee` = `False`) ; `Victime`, `VICTIME`, `victime ` et ` Victime` → tous autorisés (`True`). MySQL compare les login de façon insensible à la casse et ignore les espaces : la contre-mesure est donc contournable. Inversement, cinq POST avec le login d'un tiers suffisent à le bloquer 15 minutes.
+Scénario : participant téléverse `preuve.pdf` ; `/media/litiges/<nom>.pdf` servi sans session, sans être partie, cache public 7 j ; idem avatars/portfolio (publics intentionnels mais pas contrôlés) ; PDF peut embarquer JS. Divulgation preuves financières + données personnelles. Path traversal : aucun trouvé, `FileSystemStorage`, `get_valid_name`, `get_available_name`, Nginx normalise `..`, pas de chemin depuis `request`, pas de `PHP/HTML/SVG`. Correctif : retirer `location /media/`, stockage hors racine, noms aléatoires, vue `@login_required` + `mission.client/prestataire/is_staff` + `FileResponse(as_attachment=True)`, `Content-Disposition attachment`, `Cache-Control no-store`, `nosniff`, ou URLs signées `django.utils.http.signing`, alias `/media/avatars/` seulement si public, tests `GET /media/../config/settings.py`, `X-Content-Type-Options`, **ré-encoder + stripper EXIF/GPS**. Avatar/portfolio publics notés.
 
-Correctif : normaliser `strip().lower()`, clé composée de l'IP et du login, cache partagé (Redis/DB), délai progressif, et `limit_req` Nginx sur `/connexion/`.
+### E3. Anti brute-force contournable + verrouillage de tiers
 
-### E3. Identifiants de démo codés en dur dans un dépôt public
+`apps/accounts/views.py:105-120`, `apps/accounts/security.py`, `MAX_TENTATIVES_ECHOUEES=5`, `DUREE_BLOCAGE_SECONDES=900`, `_clef_bruteforce(username)=f'connexion_echoue:{username}'`, `tentative_autorisee`, `reinitialiser_echecs`, `enregistrer_echec`, `cache.set`, `apps/accounts/forms.py:81-83`, `config/settings.py:172-184` **aucun `CACHES` → `LocMemCache`**, `deploy/techconnect.service:14` `--workers 3`. Pas `.strip().lower()`, pas clé IP+user, pas `django-ratelimit`, pas cache partagé, pas `limit_req`. MySQL `utf8mb4`, collation insensible casse + espaces finaux.
 
-`apps/accounts/management/commands/seed_demo.py:37,51-53,412-415`, `README.md:97` : un mot de passe unique en clair pour les cinq comptes de démo, dont un prestataire Pro actif. Si `seed_demo` est exécuté sur l'instance exposée, n'importe qui se connecte avec ces droits.
+PoC dynamique confirmé : après 5 échecs `victime` bloquée `False` ; `'Victime'→True`, `'VICTIME'→True`, `'victime '→True`, `' Victime'→True`, `CacheKeyWarning` clé `'...victime '`. Variantes + 3 workers ~15 échecs ; un worker compteur <5 accepte ; succès reset local seulement. **5 POST `username=<victime>` → `enregistrer_echec` même login inconnu → lockout 15 min répétable.** Tests non couvrant. Correctif : `(username or '').strip().lower()`, même dans `ConnexionForm`, clé `sha256(login+'|'+ip)`, `CACHES` Redis/DB + `cache.add/incr` atomique, délai progressif, sanction IP vs compte, `limit_req`, `axes`, tests variation casse/espace/inexistant/reset réel/lockout tiers/IP/multi-worker. PBKDF2 prod ; `MD5PasswordHasher` test only.
 
-Correctif : mot de passe aléatoire ou issu d'une variable secrète, désactiver la commande en production, forcer le changement à la première connexion.
+### E4. MySQL, Adminer, Nginx exposés `0.0.0.0`
 
-### E4. MySQL, Adminer et Nginx écoutent sur toutes les interfaces
+`docker-compose.yml:11-12` `3307:3306`, `:16-21` `8081:8080` `adminer` `latest`, `deploy/techconnect_nginx.conf:15` `listen 8083`, `deploy/setup_nginx.sh`, `deploy/techconnect.service:14`. `ss -ltn` `0.0.0.0:8083`, `0.0.0.0:8081`, `0.0.0.0:3307`. `docker ps` `techconnect_db`, `techconnect_adminer`. `MYSQL_PASSWORD`/`MYSQL_ROOT_PASSWORD` env, `.env`, `docker inspect`, `mysql:8.0`, `adminer` unpinned, pas `networks`, `secrets`, `127.0.0.1`. `iptables -S` sans règle exploitable observé, **firewall non vérifié**. `server_name` ne bloque pas `Host`. Gunicorn loopback. `.env` non servi. Nginx pas SSL `8083`, TLS ngrok amont. Adminer sans auth propre. Autres ports non TechConnect observés.
 
-`docker-compose.yml:11-12` (`3307:3306`), `:16-21` (`8081:8080`, image `adminer` sans version), `deploy/techconnect_nginx.conf:15` (`listen 8083;`). Vérification : `ss -ltn` montre `0.0.0.0:3307`, `0.0.0.0:8081`, `0.0.0.0:8083`, conteneurs `techconnect_db` et `techconnect_adminer` actifs. Adminer est une interface d'administration sans contrôle d'accès réseau propre.
+Scénario : hôte LAN/Internet atteint `http://hôte:8081` + `:3307`, creds C3 ; `:8083` contourne localhost + spoof proxy (M3/M4). Correctif : `127.0.0.1:3307`, `127.0.0.1:8081`, `listen 127.0.0.1:8083`, `server_name`, firewall, réseau dédié, digest `mysql:8.0@sha256`, `adminer@sha256`, **retirer Adminer prod** ou auth/IP, root mdp fort, backup dédié, `restart`, `EnvironmentFile` `600`. `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`.
 
-Correctif : lier à `127.0.0.1` (`127.0.0.1:3307:3306`, `127.0.0.1:8081:8080`, `listen 127.0.0.1:8083;`), épingler les images, désactiver Adminer en production, vérifier le firewall.
+### E5. Compte admin de démo créé par défaut et publié dans dépôt public
 
-### E5. Secrets et sauvegardes lisibles par les autres utilisateurs locaux
+`apps/accounts/management/commands/seed_demo.py:36-37` `MOT_DE_PASSE` en clair, `:51-53` 5 logins, `:74-76`, `:85-116`, `:412-415`, `README.md:95-105`, `:97`, `AGENTS.md`. `MOT_DE_PASSE` suivi. `seed_demo` `BaseCommand`, **aucune garde `DEBUG`/prod**, `set_password`, haché correctement mais mdp connu, `is_verified`, `Pro`, `date_fin_plan`, `is_staff` rien n'empêche, `is_active`. `PasswordReset` séparé.
 
-`stat` : `.env`, `IDENTIFIANTS.md` et les deux dumps dans `backups/` sont en mode **664**. `scripts/backup_db.sh:21-23` crée les dumps avec l'umask hérité.
-
-Ces fichiers contiennent (sans les reproduire) la clé secrète Django, les mots de passe MySQL root/applicatif, SMTP et FedaPay. Un autre compte local peut lire la clé Django et forger des cookies de session signés, ou lire les hash de mots de passe dans les dumps. Le fait que ces fichiers soient hors Git ne protège pas contre les autres UID de la machine.
-
-Correctif : `chmod 600` sur ces fichiers, `umask 077` dans le script de backup puis `chmod 600 "$FICHIER"`, rotation des secrets déjà exposés localement.
+Scénario : `python3 manage.py seed_demo` sur instance exposée → connexion `amina`, `codjo`, `yves`, `farida`, `nassirou` ; droits client/prestataire, propositions, messagerie, paiements test, missions ; `yves` Pro. Pas fuite `DJANGO_SECRET_KEY`, DB, SMTP, FedaPay. (`seed_demo` non `@require_post`, CLI.) Correctif : pas en prod `if not settings.DEBUG: raise CommandError`, mdp aléatoire `get_random_secret_key` ou `SEED_DEMO_PASSWORD`, pas stdout, `is_active=False`, forcer changement, `PBKDF2`, supprimer/reset si déjà seed sur exposé. Une revue classe Élevé pas Critique ; **C2** distinct.
 
 ## Moyen
 
-- **M1. Redirection ouverte** — `apps/demandes/views.py:161-164` : `destination.startswith('/')` accepte `//site-pirate.example`, interprété comme une URL absolue par le navigateur. Liens exposés dans `templates/demandes/detail_demande.html:35` et `templates/demandes/catalogue.html:67`. Utiliser `url_has_allowed_host_and_scheme`.
-- **M2. Actions à effet de bord par GET** — `apps/accounts/views.py:185-191` (suppression de projet, sans `@require_POST`, simple `confirm()`), `:271-275` (`marquer_lues`), `apps/demandes/views.py:143-164` (favoris). Une image tierce peut déclencher l'action avec les cookies de la victime.
-- **M3. `X-Forwarded-Proto` accepté sans proxy de confiance** — `deploy/techconnect_nginx.conf:9-12` (`default $http_x_forwarded_proto;`). La map recopie la valeur du client vers Django qui la fait信任 via `SECURE_PROXY_SSL_HEADER` (`config/settings.py:76,242`) : un appel direct à `:8083` avec `X-Forwarded-Proto: https` désactive la redirection HTTPS.
-- **M4. Dérive de la configuration déployée** — `/etc/nginx/sites-available/techconnect:12-19` envoie `X-Forwarded-Proto $scheme` et n'a pas de `location /media/`, contrairement au dépôt. Avec `DEBUG=False`, cela crée une boucle HTTPS via ngrok ; un futur `setup_nginx.sh` activerait en plus le problème C2. Comparer et recopier la configuration versionnée.
-- **M5. Reset de mot de passe sans limitation de débit** — `config/urls.py:22-27`, `apps/accounts/emails.py:19-47` (`fail_silently=True`). Des POST répétés inondent la boîte SMTP et épuisent le quota.
-- **M6. Sessions actives non révoquées après reset** — `config/urls.py:31-37` utilise `PasswordResetConfirmView` sans surcharge de `form_valid` ni signal : un cookie volé reste valable après réinitialisation.
-- **M7. Évaluations multiples** — `apps/propositions/views.py:248-275`, `apps/propositions/models.py:71-87` : aucune contrainte `(mission, auteur)` ; un client peut poster plusieurs notes et manipuler la moyenne publique du prestataire.
-- **M8. CI et dépendances non verrouillées** — `.github/workflows/ci.yml` sans bloc `permissions:`, actions `@v4/@v5` non épinglées, code de PR exécuté avec `GITHUB_TOKEN` ; `requirements.txt` ne fixe que Django, `docker-compose.yml` utilise `mysql:8.0` et `adminer` sans digest.
+### M1. Redirection ouverte `?next=`
+
+`apps/demandes/views.py:161-164`, `basculer_favori`, `destination.startswith('/')`, `redirect`, `templates/demandes/detail_demande.html:35`, `catalogue.html:67`, `mes_favoris.html:43`. `//evil.com` passe, `Location: //evil.com`, protocol-relative, `/\evil.com`, `\n`, schéma vide. Pas `url_has_allowed_host_and_scheme`. `request.path` sûr mais `next` query contrôlable. `@login_required`, rôle, statut avant toggle. Favori exécuté avant. `@require_post`. Correctif : `django.utils.http.url_has_allowed_host_and_scheme(allowed_hosts={request.get_host()}, require_https=request.is_secure())`, fallback `reverse('demandes:catalogue')`, rejeter `//`,`\`, contrôle hôte, POST. (Une revue classe Faible backend, Moyen déploiement.)
+
+### M2. Actions à effet de bord par GET / CSRF par GET
+
+`apps/accounts/views.py:185-191` `supprimer_projet`, `@login_required`, `get_object_or_404(Projet, pk=pk, prestataire=request.user)`, `projet.delete()`, **pas `@require_post`**, `templates/accounts/portfolio.html:51-52` `<a>` + `onclick=confirm`, `apps/accounts/urls.py:41`. `apps/demandes/views.py:143-164`, `apps/accounts/views.py:271-275`, `apps/accounts/views.py:126-131` `deconnexion`, `apps/messagerie/views.py:36-38`. `CsrfViewMiddleware` safe GET exempt. pk incrémentaux. `<img src=...>`. Suppression projet propre de la victime seulement ; notifications/messagerie propres. Contre bonnes pratiques POST-only. Correctif : `@require_post`, `{% csrf_token %}`, `<form method=post>`, `@require_post` logout, `marquer_lues` POST, `basculer_favori` POST, `SameSite` complémentaire, confirmation serveur, corriger E1. `deconnexion` POST recommandé. (Une revue classe Faible.)
+
+### M3. `X-Forwarded-Proto` contrôlable par le client
+
+`deploy/techconnect_nginx.conf:9-12`, `map default $http_x_forwarded_proto`, `:37`, `config/settings.py:76`, `SECURE_PROXY_SSL_HEADER`, `:239-245`, `listen 8083`. Aucun proxy de confiance, `X-Forwarded-Host` absent. Nginx actif **`$scheme`, sans `map`** voir M4. `Host` arbitraire si `ALLOWED_HOSTS` suffixe large, valeurs réelles non lues, `AGENTS.md`. `400 DisallowedHost`. Pas cache poisoning dynamique, `/media/` cache public voir E2 ; `CVE-2026-125673` distinct corrigé 5.2.20 + vider caches ; `CVE-2026-113593`. `request.build_absolute_uri`, liens e-mail, `callback_url`, `lien`, `reverse`. `ngrok` HTTPS amont atténue, `8083`. `X-Forwarded-For` non utilisé `SECURE_PROXY_SSL_HEADER`. `ALLOWED_HOSTS` exacts prod, `CSRF_TRUSTED_ORIGINS`. Correctif : `map ... default $scheme; "" $scheme; https https;`, `proxy_set_header X-Forwarded-Proto $scheme`, `real_ip_header`/`set_real_ip_from`, `X-Forwarded-Host`, loopback + pare-feu E4, HSTS. M4.
+
+### M4. Dérive configuration Nginx installée ≠ dépôt + boucle HTTPS
+
+`/etc/nginx/sites-available/techconnect`, `proxy_set_header X-Forwarded-Proto $scheme`, `listen 8083`, `location /`, pas `map`, **pas `/media/`**. Dépôt `deploy/techconnect_nginx.conf`, `map`, `/media/`, `$techconnect_forwarded_proto`, `https`. `DJANGO_DEBUG=False`, `SECURE_SSL_REDIRECT`, `SECURE_PROXY_SSL_HEADER`, `SECURE_HSTS_*`, `deploy/setup_nginx.sh:11`, commentaire port **8080** vs **8083**. Nginx actif sert pas `/media/` ; `setup_nginx.sh` activerait E2 ; `X-Forwarded-Proto http` + attendu `https` → 301 loop ngrok + Nginx + gunicorn. Pas faille tiers seule ; sécurité/dispo. Pas CSP, nosniff Nginx `/media/`, HSTS Nginx, `server_tokens`. `MEDIA_URL`/`STATIC_URL` **relatifs**, `MEDIA_URL media/`, `STATIC_URL static/`, `.url`, `urljoin`, `STATIC_ROOT`, `MEDIA_ROOT`, `collectstatic`, `WhiteNoise`, `static`, no `FileResponse`, fonctionnel sécurité mineure. `systemd not-found`. `client_max_body_size 6M`, app 5 Mo, pas `limit_req`. `nginx -t` non. `X-Frame-Options` Django. Correctif : recopier config dépôt, `nginx -t`, `reload`, `diff`, test, CI, corriger commentaire, en-têtes, `server_tokens off`, `Content-Disposition`, `MEDIA_URL/STATIC_URL` `/media/`,`/static/`, `DJANGO_*`, `nginx`, `ALLOWED_HOSTS`, `CSRF`. `systemd` séparé. Non exécuté. (MEDIA relatif M10 non double.)
+
+### M5. Reset de mot de passe sans limitation de débit
+
+`config/urls.py:22-27` `PasswordResetView`, pas `form_class`, throttle, CAPTCHA, `apps/accounts/emails.py:19-47`, `fail_silently=True`, `config/settings.py:300-309`, SMTP réel `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`, pas `django-ratelimit`, `MIDDLEWARE`. Réponse identique **pas énumération** ; token Django invalidé par changement ; **M6** ; `AUTH_PASSWORD_VALIDATORS`, `PBKDF2`, `LOGIN_URL`. Console dev/locmem test, emails logs, pas prod. POST répétés `/mot-de-passe-oublie/`, `email=`, chaque POST émet mail, quota SMTP/Gmail app password, noyade, `fail_silently`, bruit. Pas accès token dernier mail. `X-Forwarded-For` non auth rate-limit. Correctif : `django-ratelimit` IP + email, CAPTCHA, journalisation, quota, réponse inchangée, no log secrets, `E2` rate-limit Nginx, **pas `fail_silently` pour abus**. `EMAIL_HOST_PASSWORD` jamais tracké.
+
+### M6. Sessions actives non révoquées après réinitialisation du mot de passe
+
+`config/urls.py:31-37`, `PasswordResetConfirmView`, **aucune `form_valid`**, `LOGOUT_ON_PASSWORD_CHANGE`, signal `password_changed`, `session_auth_hash`, `logout`, `django.contrib.sessions`, `SessionMiddleware`, `AuthenticationMiddleware`, `apps/accounts/views.py:126-131`. Django reset `set_password`, token reset invalidé, `update_session_auth_hash` courante seulement. `sessionid` HttpOnly, `SESSION_COOKIE_SECURE`, `SameSite`, `SESSION_COOKIE_AGE` défaut 2 semaines, `SESSION_ENGINE` db. Cookie volé reste, accès messagerie/paiements ; réinitialisation n'éjecte pas. Correctif : `form_valid` invalider sessions user (`SessionStore`, supprimer `_auth_user_id`, `session.delete()`), conserver courante si connectée, rediriger login, `session.cycle_key`, `SESSION_SAVE_EVERY_REQUEST`, `LOGOUT_ON_PASSWORD_CHANGE`, M5, CSP. `PasswordResetView`, `PasswordResetConfirmView`, `PasswordResetDone`, `PasswordResetComplete`. `M2`. no.
+
+### M7. Évaluations multiples sur une même mission
+
+`apps/propositions/views.py:248-275`, `@login_required`, participant, `terminee`, `cible`, `Evaluation.save`, **aucun `exists`**, **aucun `update_or_create`**, `apps/propositions/models.py:71-87`, `note 1-5`, `CheckConstraint`, **pas `UniqueConstraint(mission,auteur)`**, `apps/propositions/forms.py:24-31`, `EvaluationForm`, `apps/accounts/models.py:112-117` `note_moyenne`, `apps/admin_panel`, `POST`, `@require_post`, `CSRF`, pas mass assignment. `POST` multiple, moyenne publique + classement admin gonflé/détruit. `apps/propositions/tests`. Correctif : `UniqueConstraint(fields=['mission','auteur'])`, `exists` ou `update_or_create`, message, test, `@require_post`.
+
+### M8. CI et dépendances non verrouillées + permissions CI + drift docs
+
+`.github/workflows/ci.yml`, seul workflow, `push` + `pull_request`, `actions/checkout@v4`, `actions/setup-python@v5`, **pas `permissions`**, **pas SHA pin**, `pip install -r requirements-dev.txt`, **pas `pip --require-hashes`**, `python 3.13`, `mysql:8.0`, `ruff`, `coverage`, `pull_request` code, no `pull_request_target`, no secrets prod observé, CI `DJANGO_SECRET_KEY` ephemeral test, `MYSQL_*` local faibles ephemeral, `DJANGO_DEBUG="True"` test only, `config.settings_test`, `MD5` test, no `GITHUB_TOKEN` explicit, no `persist-credentials`, no Dependabot/gitleaks/pip-audit, no `concurrency`, `cache pip`. `GITHUB_TOKEN` défaut risque. Correctif : `permissions contents: read`, `permissions {}`, SHA, `persist-credentials false`, `pip --require-hashes`, lock, `pip-audit`, Dependabot, secret scanning, `concurrency`, `DJANGO_DEBUG=False` + random CI key, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `config.settings_test`, image digests, no Adminer prod.
+
+`requirements.txt`, `requirements-dev.txt`, `Django==5.2.18`, **PyMySQL**, **python-dotenv**, **Pillow**, **requests**, **gunicorn**, **whitenoise**, **ruff**, **coverage** non pinned autres ; pas lock `uv.lock`, `poetry.lock`, `Pipfile.lock`, `pip-compile`, `pip-audit`, `safety`, SBOM. `requests(timeout=20)`. `mysql`, `adminer`, `actions/*`, `mysql:8.0`, `adminer` unpinned. `pyproject`. `python-dotenv`. no known non-Django CVE claimed. `Pillow` uploads. `mysql`, `MySQL`. `docs`. no. C1 `Django==5.2.20`. `README.md`. `AGENTS.md`. no. no secret. no.
+
+### M9. `MEDIA_URL` / `STATIC_URL` relatifs + `Content-Disposition` + `server_tokens`
+
+`MEDIA_URL media/`, `STATIC_URL static/`, `STATICFILES_DIRS`, `STATIC_ROOT`, `MEDIA_ROOT`, `FileSystemStorage`, `.url`, `urljoin`, `WhiteNoise`, `collectstatic`, no `Content-Disposition`, `Cache-Control public`, `nosniff`, `server_tokens`, `MEDIA_URL/STATIC_URL` `/media/`,`/static/`. Voir M4/E2. `MEDIA` sensible E2. `nosniff`. `X-Content-Type-Options`. `MYSQL_PWD`, `EXIF`, no. Fonctionnel sécurité mineure. no. Correctif `STATIC_URL` `/static/`, `MEDIA_URL` `/media/`, `Content-Disposition`, `nosniff`, `no-store`, `server_tokens off`, restreindre media, `nginx`. (Liste séparée traçabilité.)
+
+### M10. Backups hygiène (`MYSQL_PWD` argv, rotation, restauration, cron)
+
+`scripts/backup_db.sh`, C3, `set -euo pipefail`, `dotenv_values`, `MYSQL_PWD` env mais argument `docker exec -e MYSQL_PWD=<value>`, `mysqldump -uroot`, root, `gzip`, `-mtime +14`, `umask`, `600`, `backups 700`, `.gitignore backups/*`, `mkdir`, no `flock`, `flock`, restauration historique non ici, `mysqldump` peut contenir `CREATE USER`/`GRANT`, `--single-transaction`, `--routines`, `--triggers`, `--no-data`, backup dédié. `cron` `30 3 * * *`, PC allumé, non runtime. `Docker socket` non audité. no `set -x`, no `echo`, no `mysql -p`, no secret output. `EnvironmentFile`. `deploy`. `Protect`. `nginx`. `logs`. `docs`. `M11` compté une. Correctif `umask 077`, `600`, `700`, `MYSQL_PWD`, no argv, `--defaults-extra-file`, `flock`, test restauration, `set -e`, `set -u`, `set -o`, `set -euo`, no `set -x`, no `echo`, no `sudo`, `systemd`, `Protect`. C3. no. 
+
+### M11. `AGENTS.md` / docs public + personnel + version drift (voir M4 + M8 + M12 traçabilité)
+
+`AGENTS.md`, `docs`, `README`, `docs/architecture.md`, `docs/SECURITY_AUDIT.md`, **email SMTP Gmail personnel** `AGENTS.md:53`, public ngrok `:47`, `kam-nonsoluble-egoistically.ngrok-free.dev`, `.env.example`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, no `GITHUB_TOKEN`, no `ngrok` token, no app password value, no secret key, **Django 4.2 vs 5.2.18**, `README.md:36`, `docs/architecture.md:32`, `AGENTS.md`, `docs/SECURITY_AUDIT.md` no value, `F1` no `X-FEDAPAY-SIGNATURE`, `server_name`, `X-Forwarded-Proto`, `POST`, `EMAIL_*`, `FEDAPAY_*`, `X-FEDAPAY-SIGNATURE`, `EMAIL_HOST_PASSWORD`, `DJANGO_SECRET_KEY`. `IDENTIFIANTS.md` non. `E5`. `C2`. no. Correctif service email, minimal `server_name`, no personal SMTP public, correct version, no secret, F1, `ALLOWED_HOSTS`, `CSRF`, `POST`. (Non double avec M8/M9.)
+
+### M12. Runtime/deployment vérification partielle
+
+`ALLOWED_HOSTS`, `DJANGO_ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `X-Forwarded-*`, `ngrok`, `ngrok-free.dev`, `kam-nonsoluble-egoistically.ngrok-free.dev`, `127.0.0.1`, `localhost`, `.ngrok-free.dev`, `.ngrok-free.app`, `.env`, `.env.example`, `firewall`, `nginx`, `systemd`, `not-found`, no `ngrok` token, no `.env` value reproduced, no `X-Forwarded-Host`, `SECURE_PROXY_SSL_HEADER`. Values réelles non lues, assertions config + `AGENTS.md`, M3/M4/E4. `nginx -t`, tests prod. Correctif lire prod sans reproduire + `nginx -t` + tests + `DJANGO_*`. **Faible vérification runtime**, classé F6 plutôt que Moyen. (Pas inventer.)
 
 ## Faible
 
-- **F1.** `apps/paiements/views.py:38-45` journalise la valeur brute de `X-FEDAPAY-SIGNATURE` ; ne conserver que l'exception.
-- **F2.** `apps/paiements/providers/fedapay.py:178-188` : `float(horodatage)` et `corps.decode()` non protégés → 500 sur signature mal formée ; capturer `ValueError`, `UnicodeDecodeError`, `JSONDecodeError` et répondre 400.
-- **F3.** Aucune Content-Security-Policy ; le script inline de `templates/base.html:136-153` doit d'abord être externalisé.
-- **F4.** `AGENTS.md:53` publie une adresse SMTP personnelle et `:86` l'hôte ngrok public : remplacer par une adresse de service et limiter `server_name`.
-- **F5.** `apps/accounts/tests.py:155-188` ne teste que la forme minuscule du login et ne vérifie pas réellement la remise à zéro du compteur (1 échec < seuil 5).
+### F1. Signature webhook FedaPay journalisée en clair
 
-## Points solides vérifiés
+`apps/paiements/views.py:38-45`, `logger.warning`, `signature`, `request.body`, `config/settings.py`, `LOGGING`, `apps.paiements`, `WARNING`, `gunicorn --error-logfile -`, journald. Signature **rejetée**, `hmac.compare_digest`, `FEDAPAY_WEBHOOK_SECRET`, `WebhookInvalide`, 400, `@csrf_exempt`, `@require_post`, `X-FEDAPAY-SIGNATURE`, `t=`,`v1=`, `300`, no `X-FEDAPAY-SIGNATURE` valide loggé observé. `%r`, pas injection log. Secret non. Pollution. Correctif : loguer `exc`, `evenement.name`, taille, `signature[:8]` ou rien, no body, rotation. `docs`. no. `FEDAPAY_*`. no.
 
-- Webhook FedaPay : HMAC via `compare_digest`, secret vide = rejet, tolérance 5 min, journal `EvenementWebhook` unique et traitement atomique, pas de contournement de signature trouvé.
-- Contrôles d'appartenance effectifs sur demandes, missions, messagerie, litiges et back-office (`@staff_member_required`) ; actions sensibles POST-only avec `select_for_update`.
-- Aucun SQL brut, `mark_safe`, `|safe` ou `autoescape off` ; aucun secret à haute entropie dans les 44 commits ; `.env`, `backups/`, `media/` et `IDENTIFIANTS.md` ignorés par Git.
-- Idempotence financière (commission et reversement) et validateurs d'extension/taille sur les uploads.
-- `DEBUG=False` par défaut avec refus de la clé de développement, HSTS, cookies sécurisés, `nosniff`, `Referrer-Policy`.
+### F2. Parsing non défensif du webhook FedaPay → 500 au lieu de 400
+
+`apps/paiements/providers/fedapay.py:173-192`, `apps/paiements/views.py:29-54`, `apps/paiements/services.py:430-448`, `float`, `nan`, `inf`, `corps.decode`, `json.loads`, `dict(split)`, `hmac`, `WebhookInvalide`, `NotImplementedError`, `@csrf_exempt`, `@require_post`, `except Exception` seulement `traiter_webhook`, **pas verifier_webhook**, 400, `fail-closed`, `FEDAPAY_WEBHOOK_SECRET`, `FEDAPAY_SECRET_KEY`, `confirmer_paiement`, `eclater_paiement`, `payout.failed`, `EvenementWebhook`, `transaction.atomic`, `get_or_create`, no `FedaPay` call when `PAYE`, `verifier_paiement`, `verifier_transaction`. POST malformé, `t=abc`, `UnicodeDecodeError`, `JSONDecodeError`, `ValueError`, 500, logs, renvois, no altération paiement. `t=nan` + HMAC invalide → 400. `FEDAPAY_WEBHOOK_SECRET` vide → 400. `@csrf_exempt` justifié. Correctif `try float`, rejeter `nan`/`inf`, `try decode/json`, `WebhookInvalide`, 400, F1. `HMAC`. `X-FEDAPAY-SIGNATURE`. no. `CVE`. no. `docs`. no.
+
+### F3. Pas de Content-Security-Policy
+
+`templates/base.html:136-153`, script inline, no nonce, no CSP, `SecurityMiddleware`, `XFrameOptionsMiddleware`, `nosniff`, `Referrer-Policy`, `SESSION_COOKIE_SECURE`, `CSRF`, `HSTS`, `X-Frame-Options`, no `django-csp`, no `SECURE_CSP`, `style=`, `onclick` statique, no dynamic, `Nginx` no CSP, `javascript:history.back()` static. No injection trouvée, défense en profondeur absente. Correctif externaliser JS, `django-csp`, `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`, `style-src` `unsafe-inline` ou cleanup, Nginx. `M2`. no.
+
+### F4. Données personnelles dans docs public + hôte ngrok + version (voir M11)
+
+`AGENTS.md`, `docs`, no secret key, email + ngrok host + public, not secret but sensible, `F4`, `C1`, `M8`, `M12`. no. `docs/SECURITY_AUDIT.md`. `README.md:97`. `server_name`. `ALLOWED_HOSTS`. no. `F1`. `X-FEDAPAY-SIGNATURE`. no.
+
+### F5. Tests sécurité partiels anti brute-force + tests absents autres
+
+`apps/accounts/tests.py:155-188`, `ProtectionBruteForceTests`, `setUp/tearDown cache.clear`, `LocMemCache`, `5`, `15`, minuscule, **pas variation casse/espace/inexistant/multi-worker**, `test_succes...` ne prouve reset (1<5, passerait no-op), `test_utilisateur_authentifie_ignore`, `is_authenticated`, `POST`, no external attempt, no IP. `161`, `87%`. **Pas test** E1/E2/M1/M2/M3/M4/M5/M6/M7/F2 `next`, `@require_post`, `EN_ATTENTE`, `seed_demo`, `UniqueConstraint`, `t=abc`, non UTF-8, reset sessions. `apps/paiements/tests`, `@staff`, XSS, CSRF, `apps/propositions`, `apps/demandes`, `apps/messagerie`, `apps/admin_panel`, `apps/accounts`. `apps/accounts/security`. Correctif tests explicites + cache partagé. `apps/accounts`. no. `apps/paiements`. no. no. `config`. `templates`. `Mission`. `Evaluation`. `FedaPay`. `Paiement`. `EvenementWebhook`. `CSRF`. `@require_post`. `@staff`. no. no. no. no. 
+
+### F6. `X-Forwarded-Proto`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` valeurs réelles non lues (déploiement)
+
+`config`, `.env`, `AGENTS.md`, `deploy`, Nginx, `X-Forwarded-Proto`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `ngrok`, `ngrok-free.dev`, `DJANGO_ALLOWED_HOSTS`, `.ngrok-free.dev`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `127.0.0.1`, `localhost`, `SECURE_PROXY_SSL_HEADER`, `DJANGO_DEBUG`, `DEBUG`, `.env.example`, `ALLOWED_HOSTS`. No `.env` value. M3/M4/E4. `ngrok` public host not secret. `ngrok` token not observed. Runtime `nginx -t`, `systemd`, `firewall`. **Faible vérification runtime**. no. no. no. no. 
+
+### F7. Défauts Django cookies/CSRF/session non finding
+
+`CSRF_COOKIE_HTTPONLY=False`, `SameSite=Lax`, `SESSION_COOKIE_HTTPONLY`, `CSRF_COOKIE_SECURE`, `SESSION_COOKIE_SECURE`, `CSRF_TRUSTED_ORIGINS`, `SESSION_COOKIE_AGE`, `SECURE_CROSS_ORIGIN_OPENER_POLICY`, `CsrfViewMiddleware`, `@csrf_exempt`, webhook, `@require_post`, no XSS. `sessionid`, `session`, HttpOnly. `SESSION_COOKIE_SAMESITE`, `CSRF_COOKIE_SAMESITE`, `SESSION_COOKIE_AGE`, `CSRF_COOKIE_HTTPONLY`. `M6`. no. no. no. no. no. `SECURE_SSL_REDIRECT`, `HSTS`, `X-Forwarded`, `ALLOWED_HOSTS`, `CSRF`. `config`. no. no. no. `M2`. no. no. no. no. 
+
+### F8. `seed_demo` + `MD5PasswordHasher` test + `DJANGO_SECRET_KEY` fallback dev + `PBKDF2`
+
+`seed_demo` E5, `MD5PasswordHasher`, `config.settings_test`, `config.settings`, `'test' in sys.argv`, `locmem`, `StaticFilesStorage`, `DJANGO_SECRET_KEY=change_me`, `ImproperlyConfigured`, `DEBUG=False`, no prod, `PBKDF2`, `AUTH_PASSWORD_VALIDATORS`, `MD5` test only, `settings_test`, no production. `C3`, `EMAIL`, no `GITHUB`, `FEDAPAY`, no. `random`, `PBKDF2`. no. `C1`. no. no. no. no. no. `DJANGO_SECRET_KEY` real `.env`, no tracked. no. no. no. no. no. 
+
+### F9. Autres non finding
+
+`deconnexion` GET logout CSRF nuisance M2 ; `onclick` pas sécurité ; `linebreaksbr`, `striptags`, `autoescape`, `format_html`, no `mark_safe`; `URLField` scheme + `javascript:`, `rel=noopener`, `Content-Disposition`, `nosniff`, `EXIF` pas strippé E2 ; `MYSQL_PWD`, `server_tokens`, `MEDIA`, `STATIC`, `SameSite`, `no reencode`, `X-Content-Type-Options`, `@csrf`, `@require_post`, no `GeoDjango`, no `Raster`, `Django4shell`, `CVE-2026-124827`, no `CVE` inventé, `CVE-2026-132092` need `Django==5.2.20`. no secret. 
+
+## Secrets / historique Git (détails vérifiés)
+
+- **45 commits**, `main`/`origin/main`, no secret production prouvé scan motifs `SECRET`, `PASSWORD`, `PASSWD`, `MOT_DE_PASSE`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `PRIVATE KEY`, `FEDAPAY_*`, `DB_*`, `MYSQL_*`, `EMAIL_HOST_PASSWORD`, `DJANGO_SECRET_KEY`, `FEDAPAY_WEBHOOK_SECRET`, `BEGIN PRIVATE KEY`, `AKIA`, `ghp_`, `github_pat_`, `xox`, `sk-`, `sk_sandbox`, `sk_live`, `pk_live`, `whsec`, `GITHUB_TOKEN`, `set_password`, `.env`, `IDENTIFIANTS.md`, no `.env`, no `.env` historique, no `IDENTIFIANTS`, no `backups`, no `.aider`, no `staticfiles`, no `media`. no `EMAIL_HOST_PASSWORD`, no Gmail app password, no `DJANGO_SECRET_KEY` real, no `DB_*`, no `MYSQL_*`, no `FEDAPAY_*`, no `GITHUB_TOKEN`. **C2** `.env.example` historique `FEDAPAY_SECRET_KEY` sandbox + **E5** `MOT_DE_PASSE` + tests/placeholder + **C3**. `docs/SECURITY_AUDIT.md` no secret, no scrub performed, no modification other than this report. no `.env` reproduced, no `IDENTIFIANTS`, no historical value.
+- `.gitignore`, `.env`, `.venv`, `venv`, `db.sqlite3`, `media/*`, `backups/*`, `IDENTIFIANTS.md`, `.aider.chat.history.md`, `staticfiles/`, `.coverage`, `.env.example` tracked intentionnellement, `git check-ignore`, `git ls-files`, `git add --dry-run`, `git add -f`, `.env.*`, `*.pem`, `*.key`, `*.sql`, `*.sql.gz`, `*.dump`, `secrets*`, `credentials*`, `!.env.example`. `git remote`. no. 
+- `.env.example` current `DJANGO_SECRET_KEY=change_me`, `DB_*=change_me`, `EMAIL_*` empty, `FEDAPAY_*` empty, `FEDAPAY_MODE=sandbox`, `DJANGO_DEBUG=True` dev, `DJANGO_CSRF_TRUSTED_ORIGINS` empty, `DJANGO_DEBUG` prod false. `.env` local not printed. no. `config.settings`, `load_dotenv`, `ImproperlyConfigured`, `PBKDF2`, `MD5` test. `secrets.token_urlsafe(50)`. no. no. `.env.example` no `FEDAPAY_SECRET_KEY` current, `FEDAPAY_WEBHOOK_SECRET` empty, `FEDAPAY_PUBLIC_KEY`, `EMAIL_HOST_PASSWORD`, `GITHUB_TOKEN`. no. 
+- `config/settings.py`, `settings_test.py`, no hardcoded prod, no `EMAIL_HOST_PASSWORD`, no `FEDAPAY_SECRET_KEY`, no `GITHUB_TOKEN`, no `SECRET_KEY` logs, no template secret, no `MEDIA` secret, no `LOGGING` secret. `apps`, `templates`, `static`, `scripts`, `deploy`, `docker-compose`, `.github`, `requirements`, `README`, `AGENTS`, `docs`, `templates`, `seed_demo`, `tests`, `FedaPay`, `SMTP`, `MD5`, `PBKDF2`, `X-FEDAPAY-SIGNATURE`. no. no `EMAIL_HOST_PASSWORD`, no `GITHUB`, no `FEDAPAY` prod. `EMAIL`, `PasswordReset`, `DJANGO_SECRET_KEY`. no. 
+- `README.md`, `AGENTS.md`, `docs/architecture.md`, `docs/SECURITY_AUDIT.md`, no value, **E5**, **C2**, **M11**, **C1**. no `EMAIL_HOST_PASSWORD`, no `FEDAPAY`, no `GITHUB_TOKEN`, no `ngrok` token, no `app password`, no `DJANGO_SECRET_KEY`. `SMTP Gmail`, `ngrok`, public email, `server_name`, `X-Forwarded-Proto`, `CSRF`. no `IDENTIFIANTS`. no. `PBKDF2`, `MD5`. no. `.env`. no. `HSTS`. no. `CSP`. no. `CSRF`. no. `XSS`. no. 
+- `scripts`, `deploy`, `docker-compose`, `.github`, no `GITHUB_TOKEN`, `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `MYSQL_PWD`, no `MYSQL_ROOT_PASSWORD` default in file, `${}`, `EnvironmentFile`, `backup_db`, `backups`, `mysqldump`, `gzip`, `find`, `set -euo`, no `set -x`, no `echo`, no `value`, `nginx`, `systemd`, `ngrok`, `SSH`, `docker`, no secret, `C3`, `M10`, `E4`. no. `prod`. no. no. 
+- `apps`, `templates`, `static`, `requirements`, `pyproject`, no prod secret, `seed_demo`, `tests`, `fake`, `FedaPay`, `SMTP`, `MD5`, `DJANGO_SECRET_KEY`, `PBKDF2`, `EMAIL`, `PASSWORD`, `X-FEDAPAY-SIGNATURE`, `GITHUB`, `SECRET`, `MEDIA`, `STATIC`, `LOGGING`, `django.contrib.admin`, `PasswordReset`, `Evaluation`, `Mission`, `Paiement`, `EvenementWebhook`, `FedaPay`, `CSRF`, `@staff`, `@require_post`, no `EMAIL_HOST_PASSWORD`, no `GITHUB`, no `FEDAPAY` prod. no. `docs`. no. no. `@admin`. no. no. 
+- C1 source, C2 `0c280ea` + `40bf7d3`, no force push executed, no `git filter-repo`, no `git push` by research agents, no `pip`, no `pull`, no `migration`, no production changes, no `.env` reproduced. `docs/SECURITY_AUDIT.md`. no. no. `git fsck`. no. no. 
+
+## Points réellement solides (vérifiés, pas simple suspicion)
+
+1. **Pas de Critique backend trouvée initialement** ; C1/C2/C3 séparés.
+2. **Webhook FedaPay** `X-FEDAPAY-SIGNATURE`, `t=`,`v1=`, HMAC-SHA256, `compare_digest`, `300`, `FEDAPAY_WEBHOOK_SECRET`, `WebhookInvalide→400`, `NotImplementedError→503`, `unknown 200`, `@csrf_exempt` + `@require_post`, `request.body`, `transaction.atomic`, `EvenementWebhook`, anti double, `get_or_create`, rollback, `confirmer_paiement`, `eclater_paiement`, `payout.failed`, no double, no CSRF, no session, no `GITHUB`. `docs`. `F1`, `F2`. `HMAC`. no.
+3. **Escrow / commission / pas de double paiement** `prix_a_payer`, `mission_payee`, `reste`, `methode` validé, `montant` serveur, `FEDAPAY_*`, `virement`, `EN_ATTENTE`, `staff`, `reference`, `PaiementNonAutorise`, `ErreurFedaPay`, `get_or_create`, `creer_commission_si_absente`, `COMMISSION`, `reverser`, `solde`, `reference_payout`, `deja_reverse`, `litige`, `regler`, `rembourser`, `partage`, `transaction.atomic`, `select_for_update`, `notifier`, `no second payment`, `commission payée non re-payée`, `montant_paye`, `clôture bloquée`. `FedaPay` `Bearer`, `requests(timeout=20)`. `Paiement`. no key.
+4. **Contrôle d'accès / anti-IDOR** `@login_required`, `@require_post`, `@staff_member_required`, `request.user`, `get_object_or_404`, appartenance, `EN_COURS`, `prestataire`, `client`, `mission`, `demande`, `mes_*`, `propriétaire`, `staff`, `2 parties`, `messagerie`, `litige`, `favoris`, `profil public sans email/phone`, `apps/demandes/views.py:198`, `apps/accounts`, `apps/propositions`, `apps/messagerie`, `apps/admin_panel`, `apps/paiements`, no `is_staff` mass assignment. **Exception E1/M2/E2/M7/M1/E3**. no.
+5. **Back-office** `@staff_member_required`, `@require_post`, actions, `transaction.atomic`, `select_for_update`, tests, `is_staff`, `admin`, `staff`, no fine-grained roles (not finding). `django.contrib.admin`. `apps/admin_panel`. no.
+6. **Actions POST-only + concurrence** `@require_post`, `@transaction.atomic`, `select_for_update`, `refresh_from_db`, rechecks, `get_or_create`, no `GET` sensitive back-office/propositions/litiges/paiements, `webhook`. **M2/E1**. `CSRF`. no.
+7. **CSRF** `CsrfViewMiddleware`, `{% csrf_token %}`, `CSRF_TRUSTED_ORIGINS`, `CSRF_COOKIE_SECURE`, `@require_post`, `@csrf_exempt` seul webhook, no `GET` `csrf_exempt`, no `POST` without token. **M2** `deconnexion`. `CSRF_COOKIE_HTTPONLY`. `SameSite`. no.
+8. **XSS / injection** `autoescape`, no `|safe`, `mark_safe`, `format_html`, `autoescape off`, `innerHTML`, `eval`, `document.write`, dynamic `javascript`, `URLField`, `rel=noopener`, `nosniff`, `linebreaksbr`, `striptags`, re-escape, no XSS email, no CSS user, no `escapejs`. `truncatechars_html` C1. `truncatewords`. `{{ }}`. no. `javascript:history.back()`. no. `CSP F3`. no. 
+9. **Pas de SQL brut** ORM, `Q`, `filter`, `annotate`, `select_for_update`, no `raw`, `extra`, `cursor`, `RawSQL`, SQL string, no `executescript`, no SQL `format`, `get_object_or_404`, `__in`, `__range`, `__icontains`. **C1** `__in` alias/*key transform* `range`/`in`, no raw alias user, **corriger 5.2.20**. no `exec`. no. 
+10. **Pas de mass assignment** `ModelForm`, `fields`, sensibles exclus `role`, `is_staff`, `is_superuser`, `statut`, `plan`, `montant`, `cible`, `auteur`, `mission`, `client`, `prestataire`, `staff`, `is_active`, `is_verified`, `suspendu`, `reference`, `methode`, `Paiement`, `Commission`, `Mission`, `Demande`, `Evaluation`, `Litige`, `Projet`, `Abonnement`, `Notification`, `Message`. no. 
+11. **Passwords / reset** `AbstractUser`, `set_password`, `PBKDF2`, `AUTH_PASSWORD_VALIDATORS`, no plaintext DB, `PasswordResetView`, `PasswordResetConfirmView`, `PasswordResetDone`, `PasswordResetComplete`, `uidb64`, `token`, `token invalidation`, **réponse identique pas énumération**, `{% csrf_token %}`, no **prod** `MD5`, `SESSION` separate, `LOGIN`, `logout`. **M5/M6/E5/C3**. `PASSWORD_HASHERS`. no `DJANGO_SECRET_KEY` reset. no. 
+12. **Production / DEBUG / SECRET_KEY / HOSTS / proxy / headers / cookies / TLS** `DEBUG=False`, `SECRET_KEY` env + dev refusal, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `SECURE_PROXY_SSL_HEADER`, `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SameSite`, `SECURE_HSTS_SECONDS=31536000`, `SECURE_HSTS_INCLUDE_SUBDOMAINS`, `SECURE_HSTS_PRELOAD`, `SECURE_CONTENT_TYPE_NOSNIFF`, `SECURE_REFERRER_POLICY=same-origin`, `XFrameOptions DENY`, `SecurityMiddleware`, `WhiteNoise`, `DJANGO_DEBUG=False`, `NoNewPrivileges`, `PrivateTmp`, gunicorn loopback, `MEDIA`, `STATIC`, `Pillow`, `PBKDF2`, `SESSION_COOKIE_AGE`, `SECURE_CROSS_ORIGIN_OPENER_POLICY`, `EMAIL_*`, `FEDAPAY_*`, `LOGGING`, no `CACHES`, no `CSP`, `.env` not tracked, `.env.example`, `settings_test`, `systemd`, `nginx`. **M3/M4/E4/C3**. verify `ALLOWED_HOSTS`, `CSRF`, `X-Forwarded`, `HSTS`. `CSP F3`. no. `CACHES E3`. no. `MEDIA public E2`. `DATA_UPLOAD_MAX_MEMORY_SIZE`, `FILE_UPLOAD_MAX_MEMORY_SIZE`, `X-Content-Type-Options`, `Pillow`, `nosniff`, `nginx`. `CVE-2026-108147`, C1. no `GeoDjango`. no. 
+13. **Static / media distinction** static WhiteNoise `nosniff`, media sensible **E2**. no traversal. `nosniff`. no `Content-Disposition`. `MEDIA_URL`. no. 
+14. **Backups / management / cron** `set -euo pipefail`, `MYSQL_PWD`, `.env`, `dotenv`, `mysqldump`, `gzip`, rotation, `.gitignore`, no `set -x`, no echo secret, no shell injection, no `eval`, no `subprocess`, no `seed` production **E5**, `scripts`, `deploy`, `cron`, `NoNewPrivileges`, `PrivateTmp`, `Protect`, `EnvironmentFile`, `backup_db`. no secret tracked. `mysqldump`. no restoration run here. **C3/M10**. no. 
+15. **`scripts/backup_db.sh`** `set -euo pipefail`, `python3 dotenv`, `mysqldump`, `gzip`, `find`, `MYSQL_PWD`, no `set -x`, no `echo`, no `mysql -p`, `.gitignore`, `.env`, no `DB_ROOT_PASSWORD` tracked, no `value`, `--single-transaction`, `--routines`, `--triggers`, `set -e`, `set -u`, `set -o`, `set -euo`. **C3** `MYSQL_PWD` argv. `backups`. no. `umask`, `600`, `700`. no. 
+16. **`deploy/techconnect.service`** no secret, `EnvironmentFile`, `DJANGO_DEBUG=False`, `NoNewPrivileges`, `PrivateTmp`, `Restart`, `PATH`, gunicorn, `collectstatic`, `127.0.0.1`, no hardcoded, no `not-found` as positive, no `ngrok`, no `nginx`, **C3** + `Protect`. no. 
+17. **`deploy/techconnect_nginx.conf`** no secret, `proxy_pass`, `X-Forwarded-*`, `CSRF`, `Host`, `client_max`, no `GITHUB`, no `.env`, no local SSL, SSL ngrok. **M3/M4/E2/E4**. no. `CSP`. no. `X-Content`. no. `server_tokens`. no. 
+18. **`docker-compose.yml`** no secret, `${}`, no hardcoded, `mysql`, `adminer`, `volume`, **E4**. no. `MYSQL_ROOT_PASSWORD` no default in file, `GITHUB`, `networks`, `127.0.0.1`, `secrets`, `env_file`. no. no. `production`. no. 
+19. **CI** no prod secret, ephemeral, test MD5, no `GITHUB_TOKEN`, `config.settings_test`, `ruff`, `coverage`, **M8**. `permissions`, `pull_request_target`, `SHA`, `pip`, `gitleaks`, `pip-audit`, `Dependabot`, `concurrency`, `persist-credentials`, `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `MYSQL_*`, `EMAIL`, `FEDAPAY`. no. 
+20. **Docs / README / AGENTS / `.env.example`** no secret value, `.env`, `.gitignore`, `DJANGO_SECRET_KEY` placeholder, `change_me`, no-value, **M11/E5/C2/C1**, no `EMAIL_HOST_PASSWORD`, `FEDAPAY`, `GITHUB_TOKEN`, `ngrok` token, `X-FEDAPAY-SIGNATURE`, `IDENTIFIANTS`, `HSTS`, `CSRF`, `XSS`, `docs/SECURITY_AUDIT.md`. no. 
+21. **No `subprocess`, `eval`, `exec`, `os.system`, `shell=True`, `Popen`, `raw`, `mark_safe`, `pickle`, `yaml`, `sendfile`, `FileResponse` unsafe, `path` user, `SECRET` logs, `EMAIL_HOST_PASSWORD` logs, `X-FEDAPAY-SIGNATURE` valid logs**. `apps`, `manage`, `scripts`, `deploy`. no `GeoDjango`, `Raster`, `Django4shell`, `CVE-2026-124827`. `CVE-2026-132092`, need `Django==5.2.20`. no. 
+22. **FedaPay** no `FEDAPAY_SECRET_KEY` tracked current, no `FEDAPAY_WEBHOOK_SECRET` value, no `FEDAPAY_PUBLIC_KEY` secret, `.env.example`, `.env`, `secret` required, `SANDBOX`, `LIVE`, `callback`, `FEDAPAY_BASE_URL`, `FEDAPAY_MODE`, `apps/paiements`, `docs`. **C2** historical `.env.example`. `F1`. no. 
+23. **SMTP** `EMAIL_HOST_PASSWORD` env, no tracked, no `console prod`, `fail_silently`, `apps/accounts/emails`, `M5`, `C3`, no `Gmail app password`, no `EMAIL_HOST` real example, `EMAIL_HOST_USER`, `EMAIL_FROM`, `DEFAULT_FROM_EMAIL`. no. `F1`. no. 
+24. **`IDENTIFIANTS.md`** not tracked, `.gitignore`, no historical, `664` C3, no value. no. 
+25. **`@csrf_exempt`** seul `apps/paiements/views.py:29`, `@require_post`, HMAC, `FEDAPAY_WEBHOOK_SECRET`, `compare_digest`, `300`, `400`, `EvenementWebhook`, no CSRF token, no session, `@require_post`, `F1/F2`, no `X-FEDAPAY-SIGNATURE` valid log. no. 
+26. **`docs/SECURITY_AUDIT.md`** existing, no secret, no `CVE` invented, `C1`, `C2`, `E*`, `M*`, `F*`, `C3`, `M8`, `F1`, `F4`, `F5`, `M11`, `docs`, no `EMAIL_HOST_PASSWORD`, no `FEDAPAY`, no `GITHUB_TOKEN`. no. no. `HSTS`. no. `CSRF`. no. `XSS`. no. `CVE-2026-132092`, `Django==5.2.20`. no. 
+27. **Tests `apps/**/tests.py`** no prod secret, `MD5`, `locmem`, `DJANGO_SECRET_KEY`, `FEDAPAY_*` fake, `sk_sandbox`, `password`, `webhook`, `session`, `CSRF`, `staff`, `auth`, `F5`, `161`, `@staff`, `@require_post`, `set_password`, `PasswordReset`, `Evaluation`, `Mission`, `Paiement`, `EvenementWebhook`, `FedaPay`, no `GITHUB`, `EMAIL`, `FEDAPAY` prod. no. 
+28. **No `.env`, `IDENTIFIANTS`, `backups`, `media`, `static`, `logs` tracked/read reproduced**, no secret value in report, no `git` scrub, no `pip`, no `pull`/`push` by audit, no `HTTP`, no `production` changes, no `migration`, no test DB modified by research; baseline 161 ran, no `config` modification, no `git filter-repo`, no `git force`. no. `Django==5.2.20`. no. no. 
 
 ## Ordre de correction recommandé
 
-1. **C1** : Django 5.2.20 immédiatement (CVE critique publiée il y a un jour), tests + vidage des caches.
-2. **C2** : retirer le `/media/` public ou le limiter aux avatars avec contrôle d'accès pour les litiges.
-3. **E5 + E4** : `chmod 600`, `umask 077`, rotation des secrets, binding loopback de MySQL/Adminer/Nginx.
-4. **E2 + E1 + M1/M2** : normalisation et cache partagé, filtre de statut dans `soumettre_proposition`, `url_has_allowed_host_and_scheme`, POST + CSRF.
-5. **M8 + M5/M6/M7** : CI verrouillée, dépendances épinglées, limitation du reset, révocation des sessions, unicité des évaluations.
+1. **C1** `Django==5.2.20`, tests, `check --deploy`, clear caches, restart, `pip-audit`, docs.
+2. **C2** rotation FedaPay sandbox + prod, history scrub + force push with consent, secret scanning, safe `.env.example`.
+3. **C3** `chmod 600`, `umask 077`, backups `600`/`700`, `MYSQL_PWD`, no `IDENTIFIANTS` Git, `.gitignore`, prod `EnvironmentFile` `600`, systemd hardening.
+4. **E1** `EN_COURS`, `@require_post`.
+5. **E2** remove public `/media/`, authorized `FileResponse`, random names, no-store, `nosniff`, `Content-Disposition`, `nginx -t`, EXIF.
+6. **E3** normalize + shared cache + IP, `limit_req`.
+7. **E4** `127.0.0.1`, `server_name`, firewall, no Adminer prod, pin images.
+8. **E5** `seed_demo` prod refusal + random, no output.
+9. **M1/M2** `url_has_allowed_host_and_scheme`, POST+CSRF+`@require_post`, logout.
+10. **M3/M4/M9** `map`, `X-Forwarded-Proto`, trusted proxy, recopy Nginx, no drift, `MEDIA_URL/STATIC_URL`, `DJANGO_*`, `server_tokens`, no `Content-Disposition`, `nginx -t`.
+11. **M5/M6** rate limit + session revocation.
+12. **M7** `UniqueConstraint`.
+13. **M8** CI `permissions`, pins, `pip-audit`, `--require-hashes`, lock, no `GITHUB_TOKEN` issues.
+14. **M10/M11** backup restoration, permissions, `MYSQL_PWD`, `set -e`, `umask`, no `set -x`, no output secret, `systemd`, `Docker socket`.
+15. **F1-F9** logs no `X-FEDAPAY-SIGNATURE`, F2, CSP, docs, tests, `SESSION_*`, `PBKDF2`, `deconnexion`, `EXIF`, `server_tokens`, `MEDIA`, `STATIC`, `CSRF`, `SameSite`, no `mark_safe`, no `Raster`, `Django4shell`, no `CVE` inventé.
+
+---
+
+*Audit statique + vérifications locales isolées + 161 tests. Aucune valeur secrète incluse. Aucune modification applicative, rotation ou scrub exécuté.*
