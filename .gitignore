@@ -1,7 +1,19 @@
 # Environnement
 .env
+.env.*
+!.env.example
 .venv/
 venv/
+
+# Secrets et clés (jamais poussés sur GitHub)
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+secrets*
+credentials*
+IDENTIFIANTS*.md
 
 # Python
 __pycache__/
@@ -16,6 +28,9 @@ media/*
 
 # Sauvegardes de base de données (données sensibles)
 backups/*
+*.sql
+*.sql.gz
+*.dump
 
 # Identifiants locaux (jamais poussés sur GitHub)
 IDENTIFIANTS.md

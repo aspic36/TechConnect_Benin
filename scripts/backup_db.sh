@@ -4,6 +4,7 @@
 # Rotation : conserve les 14 derniers fichiers.
 
 set -euo pipefail
+umask 077
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
@@ -14,13 +15,15 @@ read -r DB_NAME ROOT_PASSWORD <<< "$(
 
 BACKUP_DIR="$REPO_DIR/backups"
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 
 HORODATAGE="$(date +%Y-%m-%d_%H%M)"
 FICHIER="$BACKUP_DIR/${DB_NAME}_${HORODATAGE}.sql.gz"
 
-docker exec -e MYSQL_PWD="$ROOT_PASSWORD" techconnect_db \
+MYSQL_PWD="$ROOT_PASSWORD" docker exec -e MYSQL_PWD techconnect_db \
     mysqldump --single-transaction --routines --triggers -uroot "$DB_NAME" \
     | gzip > "$FICHIER"
+chmod 600 "$FICHIER"
 
 find "$BACKUP_DIR" -type f -name "*.sql.gz" -mtime +14 -delete
 
