@@ -4,12 +4,20 @@ on:
   push:
   pull_request:
 
+# Privilèges minimaux pour GITHUB_TOKEN.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0
+        image: mysql:8.0.44
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: techconnect_test
@@ -24,17 +32,22 @@ jobs:
     env:
       DJANGO_SETTINGS_MODULE: config.settings_test
       DJANGO_SECRET_KEY: ci-secret-key
-      DJANGO_DEBUG: "True"
+      DJANGO_DEBUG: "False"
       DB_NAME: techconnect_test
       DB_USER: root
       DB_PASSWORD: root
       DB_HOST: 127.0.0.1
       DB_PORT: "3306"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DJANGO_CSRF_TRUSTED_ORIGINS: http://localhost,http://127.0.0.1
 
     steps:
-      - uses: actions/checkout@v4
+      # Épingler les actions par SHA de commit (pas seulement le tag mutable).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.13"
           cache: pip
@@ -44,6 +57,9 @@ jobs:
 
       - name: Lint (ruff)
         run: ruff check .
+
+      - name: Audit dépendances
+        run: pip-audit --requirement requirements.txt --requirement requirements-dev.txt
 
       - name: Tests + couverture
         run: coverage run manage.py test

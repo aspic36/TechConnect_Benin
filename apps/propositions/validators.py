@@ -17,7 +17,7 @@ EXTENSIONS_PIECE = FileExtensionValidator(
 )
 
 
-def valider_taille_piece(pièce):
+def valider_taille_piece(piece):
     """Vérifie que le fichier joint ne dépasse pas la taille maximale (5 Mo)."""
-    if pièce and getattr(pièce, 'size', 0) > TAILLE_MAX_PIECE_OCTETS:
+    if piece and getattr(piece, 'size', 0) > TAILLE_MAX_PIECE_OCTETS:
         raise ValidationError('La pièce jointe ne doit pas dépasser 5 Mo.')

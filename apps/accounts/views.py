@@ -1,4 +1,3 @@
-import hashlib
 """
 Module de vues pour l'application accounts.
 
@@ -8,24 +7,28 @@ edition du profil.  Chaque vue redirige automatiquement vers l'espace
 approprie selon le role de l'utilisateur (client ou prestataire).
 """
 
+import hashlib
+
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login, logout
+from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordResetConfirmView, PasswordResetView
 from django.contrib.sessions.models import Session
-from django.contrib.auth import update_session_auth_hash
 from django.core.cache import cache
-from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 
 from .emails import envoyer_email
 from .forms import ConnexionForm, DemandeAbonnementForm, InscriptionForm, ProfilForm, ProjetForm
 from .models import Abonnement, Notification, Projet, User
 from .notifications import notifier_staff
 from .security import (
-    client_ip, enregistrer_echec, reinitialiser_echecs, tentative_autorisee,
+    client_ip,
+    enregistrer_echec,
+    reinitialiser_echecs,
+    tentative_autorisee,
 )
 
 

@@ -11,6 +11,7 @@ entre les deux parties, avec médiation du back-office).
 from django.conf import settings
 from django.db import models
 
+from .utils import random_filename, strip_exif
 from .validators import EXTENSIONS_PIECE, valider_taille_piece
 
 
@@ -200,7 +201,8 @@ class Litige(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='litiges_signales')
     motif = models.TextField(verbose_name='Motif du litige')
     piece_jointe = models.FileField(
-        upload_to='litiges/', blank=True, null=True,
+        upload_to=random_filename,
+        blank=True, null=True,
         verbose_name='Pièce jointe (preuve)',
         validators=[EXTENSIONS_PIECE, valider_taille_piece])
     statut = models.CharField(max_length=20, choices=Statut.choices, default=Statut.OUVERT)
@@ -220,3 +222,9 @@ class Litige(models.Model):
     def __str__(self):
         """Représentation lisible : signaleur et titre de la mission."""
         return f"Litige {self.mission.demande.titre} ({self.get_statut_display()})"
+
+    def save(self, *args, **kwargs):
+        """Retire les métadonnées EXIF des images nouvellement téléversées."""
+        if self.piece_jointe and not getattr(self.piece_jointe, '_committed', True):
+            strip_exif(self.piece_jointe)
+        super().save(*args, **kwargs)

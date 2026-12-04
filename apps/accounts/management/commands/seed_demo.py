@@ -15,9 +15,8 @@ Attention : la commande supprime d'abord les comptes de démo existants
 puis recree l'ensemble des objets.
 """
 
-from datetime import timedelta
-
 import os
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -35,7 +34,6 @@ from apps.propositions.models import (
     Paiement,
     Proposition,
 )
-
 
 # Categories de services proposées sur la plateforme
 CATEGORIES = [

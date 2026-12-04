@@ -12,7 +12,7 @@ Repo GitHub : `https://github.com/aspic36/TechConnect_Benin`
 
 | Composant | Technologie |
 |---|---|
-| Backend | Python 3.14 + Django 5.2 LTS (templates + Jinja2) |
+| Backend | Python 3.14 + Django 5.2.20 LTS (templates + Jinja2) |
 | Base de données | MySQL 8.0 (conteneur Docker `techconnect_db`, port hôte **3307**) |
 | Connecteur BDD | PyMySQL (`config/__init__.py` → `install_as_MySQLdb()`) |
 | Admin BDD (UI) | Adminer (conteneur `techconnect_adminer`, port **8081**) |
@@ -222,8 +222,8 @@ ngrok (HTTPS) → Nginx [:8083] → gunicorn [127.0.0.1:8000, 3 workers] → Dja
     - **Favoris + alertes compétences** : modèle `FavorisDemande` (unicité prestataire/demande, migration `0002`), toggle ⭐ sur carte et détail, page « Mes favoris », lien sidebar ; à la validation d'une demande, **notification + email** envoyés aux prestataires compétents (catégorie) et à ceux ayant mis la demande en favori.
     - `.env.example` : variables `EMAIL_*` ajoutées. Suite portée à **151 tests OK**.
 
-27. **Durcissement production + litiges financiers + Django 5.2 + CI (terminé)** :
-    - **Django 5.2.18 LTS** (ex-4.2.29) : `CheckConstraint(check=…)` → `condition=…`. `python3 manage.py check` OK.
+27. **Durcissement production + litiges financiers + Django 5.2.20 + CI (terminé)** :
+    - **Django 5.2.20 LTS** (ex-4.2.29) : `CheckConstraint(check=…)` → `condition=…`. `python3 manage.py check` OK.
     - **Prod sûre** : `DEBUG` par défaut `False`, refus de démarrer avec la `SECRET_KEY` de dev hors DEBUG, `ALLOWED_HOSTS` nettoyé, `DJANGO_CSRF_TRUSTED_ORIGINS` en env, `SECURE_PROXY_SSL_HEADER`, HSTS + cookies sécurisés + redirection HTTPS hors DEBUG. `deploy/techconnect.service` (gunicorn 3 workers, `DJANGO_DEBUG=False`) et Nginx : `X-Forwarded-Proto` corrigé + `location /media/` (alias local). `manage.py check --deploy` sans avertissement avec l'env de prod.
     - **Sécurité des actions** : acceptation/refus de proposition, clôture, vérification de paiement et toutes les actions staff passent en POST-only (`@require_POST`), avec transactions + `select_for_update`. Clôture réservée au client et uniquement sur mission `en_cours` payée ; `date_fin` renseignée.
     - **Litiges financiers** : `Litige.reglement_details` (migration `0006`), `services.regler_litige()` (client → remboursement, prestataire → reversement − commission, partage → 50/50), `rembourser_client()`, `reverser_prestataire(base=…)`. Payout FedaPay automatique, repli manuel + alerte staff ; aucun double paiement si commission déjà `PAYEE`.

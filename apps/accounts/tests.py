@@ -372,8 +372,11 @@ class PortfolioTests(TestCase):
         mission = Mission.objects.create(
             demande=demande, proposition=proposition, client=self.client_,
             prestataire=self.presta, statut=Mission.Statut.TERMINEE)
+        # Un auteur ne peut évaluer qu'une fois par mission (UniqueConstraint).
+        # On vérifie la moyenne sur plusieurs évaluations distinctes (auteurs différents).
         Evaluation.objects.create(mission=mission, auteur=self.client_, cible=self.presta, note=5)
-        Evaluation.objects.create(mission=mission, auteur=self.client_, cible=self.presta, note=3)
+        autre = type(self.client_).objects.create_user(username='autre', password='x', role='client')
+        Evaluation.objects.create(mission=mission, auteur=autre, cible=self.presta, note=3)
         self.assertEqual(self.presta.note_moyenne(), 4.0)
 
     def test_competences_modifiables_depuis_le_profil(self):
