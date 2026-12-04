@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Déploiement de la config Nginx TechConnect Bénin (port 8080).
+# Déploiement de la config Nginx TechConnect Bénin (port 8083).
 # À lancer UNE FOIS (sudo demandera le mot de passe) :
 #   bash deploy/setup_nginx.sh
 set -euo pipefail
