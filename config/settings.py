@@ -280,7 +280,7 @@ ABONNEMENT_DUREE_JOURS = 30
 # STATIC_URL    : URL publique pour accéder aux fichiers statiques.
 # STATICFILES_DIRS : dossiers source contenant les fichiers statiques du projet.
 # STATIC_ROOT   : dossier de collecte (collectstatic) pour la production.
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
@@ -297,7 +297,7 @@ STORAGES = {
 # ---------------------------------------------------------------------------
 # Fichiers médias (uploads utilisateurs : avatars, pièces jointes…)
 # ---------------------------------------------------------------------------
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # ---------------------------------------------------------------------------
