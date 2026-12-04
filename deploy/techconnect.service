@@ -21,7 +21,6 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/home/aspickiller/Documents/TechConnect_Benin/media /home/aspickiller/Documents/TechConnect_Benin/staticfiles /home/aspickiller/Documents/TechConnect_Benin/backups /tmp
 PrivateDevices=true
-PrivateUsers=true
 ProtectControlGroups=true
 ProtectKernelModules=true
 ProtectKernelLogs=true
@@ -35,7 +34,6 @@ RestrictRealtime=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallFilter=@system-service
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETGID CAP_SETUID
 
 [Install]
 WantedBy=default.target
