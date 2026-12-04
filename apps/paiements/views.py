@@ -40,8 +40,8 @@ def webhook_fedapay(request):
         evenement = get_provider().verifier_webhook(request.body, signature)
     except WebhookInvalide as exc:
         logger.warning(
-            'Webhook FedaPay rejeté (%s) — signature reçue: %r, corps: %d octets',
-            exc, signature, len(request.body))
+            'Webhook FedaPay rejeté (%s) — corps: %d octets',
+            exc, len(request.body))
         return JsonResponse({'erreur': 'signature invalide'}, status=400)
     except NotImplementedError:
         return JsonResponse({'erreur': 'webhook non configuré'}, status=503)

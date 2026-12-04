@@ -18,6 +18,8 @@ Authentification : ``Authorization: Bearer <clé secrète>``.
 
 import hashlib
 import hmac
+import json
+import math
 import time
 
 import requests
@@ -179,14 +181,27 @@ class FedaPayProvider(PaiementProvider):
         horodatage, empreinte = champs.get('t'), champs.get('v1')
         if not horodatage or not empreinte:
             raise WebhookInvalide('Signature mal formée.')
-        if abs(time.time() - float(horodatage)) > 300:
+        try:
+            ts = float(horodatage)
+        except (TypeError, ValueError):
+            raise WebhookInvalide('Horodatage invalide.')
+        if not math.isfinite(ts) or abs(time.time() - ts) > 300:
             raise WebhookInvalide('Webhook trop ancien.')
+        try:
+            corps_txt = corps.decode('utf-8')
+        except UnicodeDecodeError:
+            raise WebhookInvalide('Corps non UTF-8.')
         attendu = hmac.new(
             self.webhook_secret.encode(),
-            f'{horodatage}.{corps.decode("utf-8")}'.encode(),
+            f'{horodatage}.{corps_txt}'.encode(),
             hashlib.sha256,
         ).hexdigest()
         if not hmac.compare_digest(attendu, empreinte):
             raise WebhookInvalide('Signature FedaPay invalide.')
-        import json
-        return json.loads(corps.decode('utf-8'))
+        try:
+            data = json.loads(corps_txt)
+        except (ValueError, TypeError):
+            raise WebhookInvalide('JSON invalide.')
+        if not isinstance(data, dict):
+            raise WebhookInvalide('Charge utile invalide.')
+        return data

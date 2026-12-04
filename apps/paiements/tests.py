@@ -157,6 +157,30 @@ class FedaPayProviderTests(TestCase):
         with self.assertRaises(WebhookInvalide):
             provider.verifier_webhook(b'{}', 't=1,v1=x')
 
+    def test_webhook_horodatage_non_numerique_rejete(self):
+        with self.assertRaises(WebhookInvalide):
+            self._provider().verifier_webhook(b'{}', 't=abc,v1=deadbeef')
+
+    def test_webhook_horodatage_nan_rejete(self):
+        with self.assertRaises(WebhookInvalide):
+            self._provider().verifier_webhook(b'{}', 't=nan,v1=deadbeef')
+
+    def test_webhook_corps_non_utf8_rejete(self):
+        with self.assertRaises(WebhookInvalide):
+            self._provider().verifier_webhook(b'\xff\xfe', 't=1,v1=x')
+
+    def test_webhook_json_invalide_signe_rejete(self):
+        corps = b'not json'
+        signature = _signer_webhook(corps)
+        with self.assertRaises(WebhookInvalide):
+            self._provider().verifier_webhook(corps, signature)
+
+    def test_webhook_charge_utile_non_dict_rejetee(self):
+        corps = b'[1, 2]'
+        signature = _signer_webhook(corps)
+        with self.assertRaises(WebhookInvalide):
+            self._provider().verifier_webhook(corps, signature)
+
 
 class FactoryTests(TestCase):
 
@@ -254,6 +278,24 @@ class WebhookTests(TestCase):
             reverse('paiements:webhook'), data=corps,
             content_type='application/json',
             HTTP_X_FEDAPAY_SIGNATURE='t=1,v1=nimporte')
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(EvenementWebhook.objects.count(), 0)
+
+    def test_webhook_corps_malforme_renvoie_400(self):
+        # Horodatage non numérique : doit être rejeté proprement (400), pas 500.
+        reponse = self.client.post(
+            reverse('paiements:webhook'), data=b'{}',
+            content_type='application/json',
+            HTTP_X_FEDAPAY_SIGNATURE='t=abc,v1=deadbeef')
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(EvenementWebhook.objects.count(), 0)
+
+    def test_webhook_json_invalide_renvoie_400(self):
+        corps = b'not json'
+        reponse = self.client.post(
+            reverse('paiements:webhook'), data=corps,
+            content_type='application/json',
+            HTTP_X_FEDAPAY_SIGNATURE=_signer_webhook(corps))
         self.assertEqual(reponse.status_code, 400)
         self.assertEqual(EvenementWebhook.objects.count(), 0)
 
