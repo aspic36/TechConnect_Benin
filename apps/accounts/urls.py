@@ -19,7 +19,7 @@ urlpatterns = [
     path('connexion/', views.connexion, name='connexion'),
     path('deconnexion/', views.deconnexion, name='deconnexion'),
     # Réinitialisation du mot de passe par e-mail (vues Django intégrées).
-    path('mot-de-passe-oublie/', auth_views.PasswordResetView.as_view(
+    path('mot-de-passe-oublie/', views.PasswordResetViewThrottled.as_view(
         template_name='accounts/password_reset_form.html',
         email_template_name='accounts/password_reset_email.html',
         subject_template_name='accounts/password_reset_subject.txt',
@@ -28,7 +28,7 @@ urlpatterns = [
     path('mot-de-passe-oublie/envoye/', auth_views.PasswordResetDoneView.as_view(
         template_name='accounts/password_reset_done.html',
     ), name='password_reset_done'),
-    path('reinitialiser/<uidb64>/<token>/', auth_views.PasswordResetConfirmView.as_view(
+    path('reinitialiser/<uidb64>/<token>/', views.PasswordResetConfirmViewSecure.as_view(
         template_name='accounts/password_reset_confirm.html',
         success_url=reverse_lazy('accounts:password_reset_complete'),
     ), name='password_reset_confirm'),

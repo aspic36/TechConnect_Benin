@@ -1,3 +1,4 @@
+import hashlib
 """
 Module de vues pour l'application accounts.
 
@@ -11,6 +12,10 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import PasswordResetConfirmView, PasswordResetView
+from django.contrib.sessions.models import Session
+from django.contrib.auth import update_session_auth_hash
+from django.core.cache import cache
 from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -281,3 +286,44 @@ def marquer_lues(request):
     """Marque toutes les notifications de l'utilisateur comme lues."""
     request.user.notifications.filter(est_lue=False).update(est_lue=True)
     return redirect('accounts:notifications')
+
+
+class PasswordResetViewThrottled(PasswordResetView):
+    """Reset mot de passe avec limitation de débit (par email + IP), réponse inchangée."""
+
+    def form_valid(self, form):
+        email = (form.cleaned_data.get('email') or '').strip().lower()
+        ip = client_ip(self.request)
+        clef_email = 'pwd_reset_email:' + hashlib.sha256(email.encode('utf-8')).hexdigest()
+        clef_ip = 'pwd_reset_ip:' + hashlib.sha256((ip or '').encode('utf-8')).hexdigest()
+        n_email = cache.get(clef_email, 0)
+        n_ip = cache.get(clef_ip, 0)
+        if n_email >= 5 or n_ip >= 10:
+            return redirect(self.get_success_url())
+        cache.set(clef_email, n_email + 1, 900)
+        cache.set(clef_ip, n_ip + 1, 900)
+        return super().form_valid(form)
+
+
+def _revoquer_sessions_utilisateur(user, sauf_cle=None):
+    """Supprime toutes les sessions actives d'un utilisateur (sauf `sauf_cle`)."""
+    for session in Session.objects.all():
+        if sauf_cle and session.session_key == sauf_cle:
+            continue
+        try:
+            data = session.get_decoded()
+        except Exception:
+            continue
+        if data.get('_auth_user_id') == str(user.pk):
+            session.delete()
+
+
+class PasswordResetConfirmViewSecure(PasswordResetConfirmView):
+    """Reset confirmé + révocation des sessions existantes de l'utilisateur."""
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        user = form.user
+        _revoquer_sessions_utilisateur(user, sauf_cle=self.request.session.session_key)
+        update_session_auth_hash(self.request, user)
+        return response
