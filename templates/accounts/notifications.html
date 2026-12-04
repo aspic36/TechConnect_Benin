@@ -8,7 +8,7 @@
             <p>Les événements qui concernent ton compte et les alertes à traiter.</p>
         </div>
         {% if notifications %}
-            <a class="btn btn-ghost btn-sm" href="{% url 'accounts:marquer_lues' %}">✓ Tout marquer comme lu</a>
+            <form method="post" action="{% url 'accounts:marquer_lues' %}" style="display:inline;">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm">✓ Tout marquer comme lu</button></form>
         {% endif %}
     </div>
 </div>

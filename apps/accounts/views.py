@@ -11,6 +11,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
@@ -128,6 +129,7 @@ def connexion(request):
 
 
 @login_required
+@require_POST
 def deconnexion(request):
     """Deconnexion de l'utilisateur et redirection vers la page de connexion."""
     logout(request)
@@ -187,6 +189,7 @@ def gestion_portfolio(request):
 
 
 @login_required
+@require_POST
 def supprimer_projet(request, pk):
     """Supprime un projet du portfolio du prestataire connecté."""
     projet = get_object_or_404(Projet, pk=pk, prestataire=request.user)
@@ -273,6 +276,7 @@ def mes_notifications(request):
 
 
 @login_required
+@require_POST
 def marquer_lues(request):
     """Marque toutes les notifications de l'utilisateur comme lues."""
     request.user.notifications.filter(est_lue=False).update(est_lue=True)

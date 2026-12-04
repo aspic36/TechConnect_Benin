@@ -87,7 +87,7 @@ class ConnexionTests(TestCase):
 
     def test_deconnexion(self):
         self.client.login(username='client1', password='Passw0rd!')
-        self.client.get(reverse('accounts:deconnexion'))
+        self.client.post(reverse('accounts:deconnexion'))
         reponse = self.client.get(reverse('accounts:profil'))
         self.assertEqual(reponse.status_code, 302)
 
@@ -314,7 +314,7 @@ class NotificationTests(TestCase):
     def test_marquer_toutes_lues(self):
         Notification.objects.create(destinataire=self.client_u, message='x', type='systeme')
         self.client.login(username='client', password='Passw0rd!')
-        self.client.get(reverse('accounts:marquer_lues'))
+        self.client.post(reverse('accounts:marquer_lues'))
         self.client_u.refresh_from_db()
         self.assertTrue(Notification.objects.filter(destinataire=self.client_u).filter(est_lue=True).count() == 1)
 
@@ -347,7 +347,7 @@ class PortfolioTests(TestCase):
         projet = Projet.objects.create(
             prestataire=self.presta, titre='Ancien projet')
         self.client.login(username='presta', password='Passw0rd!')
-        self.client.get(reverse('accounts:supprimer_projet', args=[projet.pk]))
+        self.client.post(reverse('accounts:supprimer_projet', args=[projet.pk]))
         self.assertFalse(Projet.objects.filter(pk=projet.pk).exists())
 
     def test_page_profil_public_prestataire(self):

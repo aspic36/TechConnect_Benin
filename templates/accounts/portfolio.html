@@ -48,8 +48,7 @@
                     <a class="btn btn-outline btn-sm" href="{{ projet.url }}" target="_blank" rel="noopener">🔗 Lien</a>
                 {% endif %}
                 <div class="actions">
-                    <a class="btn btn-ghost btn-sm" href="{% url 'accounts:supprimer_projet' projet.pk %}"
-                       onclick="return confirm('Supprimer ce projet du portfolio ?');">🗑 Supprimer</a>
+                    <form method="post" action="{% url 'accounts:supprimer_projet' projet.pk %}" style="display:inline;" onsubmit="return confirm('Supprimer ce projet du portfolio ?');">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm">🗑 Supprimer</button></form>
                 </div>
             </div>
         {% endfor %}

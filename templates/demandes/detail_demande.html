@@ -32,9 +32,9 @@
     {% if user.role == 'prestataire' %}
         <div class="actions" style="margin-top: 1.4rem;">
             <a class="btn btn-lg" href="{% url 'propositions:soumettre' demande.pk %}">Soumettre une proposition</a>
-            <a class="btn btn-outline" href="{% url 'demandes:basculer_favori' demande.pk %}?next={{ request.path }}">
+            <form method="post" action="{% url 'demandes:basculer_favori' demande.pk %}" style="display:inline;">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"><button type="submit" class="btn btn-outline">
                 {% if favori %}⭐ Retirer des favoris{% else %}☆ Ajouter aux favoris{% endif %}
-            </a>
+            </button></form>
         </div>
     {% elif demande.client == user %}
         <div class="actions" style="margin-top: 1.4rem;">

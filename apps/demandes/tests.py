@@ -168,17 +168,17 @@ class FavorisDemandeTests(TestCase):
         from .models import FavorisDemande
         self.client.login(username='presta', password='Passw0rd!')
         url = reverse('demandes:basculer_favori', args=[self.demande.pk])
-        self.client.get(url)
+        self.client.post(url)
         self.assertTrue(FavorisDemande.objects.filter(
             prestataire=self.presta, demande=self.demande).exists())
-        self.client.get(url)
+        self.client.post(url)
         self.assertFalse(FavorisDemande.objects.filter(
             prestataire=self.presta, demande=self.demande).exists())
 
     def test_client_interdit_de_mettre_en_favori(self):
         from .models import FavorisDemande
         self.client.login(username='client', password='Passw0rd!')
-        reponse = self.client.get(reverse('demandes:basculer_favori', args=[self.demande.pk]))
+        reponse = self.client.post(reverse('demandes:basculer_favori', args=[self.demande.pk]))
         self.assertRedirects(reponse, reverse('demandes:catalogue'))
         self.assertFalse(FavorisDemande.objects.filter(demande=self.demande).exists())
 

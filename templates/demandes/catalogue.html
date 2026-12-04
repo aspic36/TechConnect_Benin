@@ -64,9 +64,9 @@
                     <a class="btn btn-outline btn-sm" href="{% url 'demandes:detail_demande' demande.pk %}">Voir la mission</a>
                     {% if user.role == 'prestataire' %}
                         <a class="btn btn-accent btn-sm" href="{% url 'propositions:soumettre' demande.pk %}">Faire une proposition</a>
-                        <a class="btn btn-outline btn-sm" href="{% url 'demandes:basculer_favori' demande.pk %}?next={{ request.path }}">
+                        <form method="post" action="{% url 'demandes:basculer_favori' demande.pk %}" style="display:inline;">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"><button type="submit" class="btn btn-outline btn-sm">
                             {% if demande.pk in favoris_ids %}⭐ Favori ✓{% else %}☆ En favori{% endif %}
-                        </a>
+                        </button></form>
                     {% endif %}
                 </div>
             </div>

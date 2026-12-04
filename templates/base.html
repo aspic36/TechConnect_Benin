@@ -73,7 +73,7 @@
         </nav>
 
         <div class="sidebar-actions">
-            <a class="btn btn-outline btn-sm" href="{% url 'accounts:deconnexion' %}">Déconnexion</a>
+            <form method="post" action="{% url 'accounts:deconnexion' %}" style="display:inline;">{% csrf_token %}<button type="submit" class="btn btn-outline btn-sm">Déconnexion</button></form>
         </div>
     </aside>
 
@@ -86,7 +86,7 @@
             <a class="notif-bell" href="{% url 'accounts:notifications' %}" title="Notifications">🔔
                 {% if nb_notifications %}<span class="notif-count">{{ nb_notifications }}</span>{% endif %}
             </a>
-            <a class="btn btn-outline btn-sm sidebar-logout-mobile" href="{% url 'accounts:deconnexion' %}">Déconnexion</a>
+            <form method="post" action="{% url 'accounts:deconnexion' %}" style="display:inline;" class="sidebar-logout-mobile">{% csrf_token %}<button type="submit" class="btn btn-outline btn-sm">Déconnexion</button></form>
         </header>
 
         {% if messages %}

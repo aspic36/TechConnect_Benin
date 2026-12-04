@@ -8,6 +8,8 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
 
 from apps.accounts.models import Notification, User
 from apps.accounts.notifications import notifier_staff
@@ -141,6 +143,7 @@ def catalogue(request):
 
 
 @login_required
+@require_POST
 def basculer_favori(request, pk):
     """Ajoute ou retire une demande des favoris du prestataire (toggle).
 
@@ -158,8 +161,10 @@ def basculer_favori(request, pk):
     else:
         favori.delete()
         messages.info(request, f'« {demande.titre} » retiré de tes favoris.')
-    destination = request.GET.get('next', '')
-    if destination.startswith('/'):
+    destination = request.POST.get('next') or request.GET.get('next', '')
+    if destination and url_has_allowed_host_and_scheme(
+        destination, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
         return redirect(destination)
     return redirect('demandes:catalogue')
 
