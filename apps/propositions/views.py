@@ -26,7 +26,7 @@ from apps.paiements import services
 from apps.paiements.providers.fedapay import ErreurFedaPay, PaiementNonAutorise
 
 from .forms import EvaluationForm, PropositionForm, SignalerLitigeForm
-from .models import Litige, Mission, Paiement, Proposition
+from .models import Evaluation, Litige, Mission, Paiement, Proposition
 
 
 @login_required
@@ -257,6 +257,10 @@ def evaluer_mission(request, pk):
         return redirect('propositions:detail_mission', pk=mission.pk)
     # La cible est le prestataire si l'auteur est le client, et inversement.
     cible = mission.prestataire if request.user == mission.client else mission.client
+    # Une seule évaluation par auteur et par mission.
+    if Evaluation.objects.filter(mission=mission, auteur=request.user).exists():
+        messages.info(request, 'Tu as déjà évalué cette mission.')
+        return redirect('propositions:detail_mission', pk=mission.pk)
     if request.method == 'POST':
         form = EvaluationForm(request.POST)
         if form.is_valid():

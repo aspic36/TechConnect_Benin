@@ -83,7 +83,8 @@ class Evaluation(models.Model):
         ordering = ['-date_creation']
         # Contrainte métier : la note doit toujours être comprise entre 1 et 5.
         constraints = [
-            models.CheckConstraint(condition=models.Q(note__gte=1, note__lte=5), name='note_1_5')
+            models.CheckConstraint(condition=models.Q(note__gte=1, note__lte=5), name='note_1_5'),
+            models.UniqueConstraint(fields=['mission', 'auteur'], name='unique_eval_mission_auteur'),
         ]
 
     def __str__(self):
