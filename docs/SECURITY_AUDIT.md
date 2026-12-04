@@ -13,6 +13,12 @@ Date : 3 décembre 2026. Périmètre : code Django (`config/`, `apps/`), 43 temp
 
 Pas de finding Critique backend supplémentaire ; les 3 critiques viennent de la revue secrets/dépendances. Webhook FedaPay, contrôles d'appartenance, CSRF, absence de SQL brut et configuration Django de base restent solides.
 
+## État de remédiation (4 décembre 2026)
+
+Corrigé et poussé : C1 (Django 5.2.20), C3 (permissions/umask/systemd durci), E1–E5, M1–M10, F1, F2, F3 (CSP report-only), F5 (tests webhook). Historique Git purgé de `.env.example` (`git filter-repo`, force-push, SHAs réécrits). Runtime appliqué : DB `127.0.0.1:3307`, Adminer stoppé, gunicorn `127.0.0.1:8000` via service user durci, migrations `0007`/`0008` appliquées. Suite : **171 tests OK**, `ruff` OK, `check --deploy` propre.
+
+Restant à la main de l'exploitant : **rotation** de `FEDAPAY_SECRET_KEY` et `FEDAPAY_WEBHOOK_SECRET` dans le dashboard FedaPay (le scrub de l'historique ne révoque pas la clé) ; appliquer le Nginx loopback (`sudo cp deploy/techconnect_nginx.conf /etc/nginx/sites-available/techconnect && sudo nginx -t && sudo systemctl reload nginx`, car `:8083` écoute encore sur `0.0.0.0`) ; tirer `mysql:8.0.44` quand le réseau le permet (le conteneur tourne encore sur l'image locale `mysql:8.0`, dépôt épinglé). Les sections ci-dessous décrivent l'état **au moment de l'audit**.
+
 ## Critique
 
 ### C1. Django 5.2.18 non corrigé — CVE corrigées en 5.2.20 (et 5.2.19)
